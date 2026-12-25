@@ -222,14 +222,82 @@ function telaNovo() {
     telaEnviar([c.id], 0, true);
   };
   folha("", el("h2", { textContent: "Quem você vai convidar?" }), f,
-    navigator.contacts && navigator.contacts.select && opcao("Escolher nos meus contatos", contatos));
+    opcao("Escolher nos meus contatos", contatos));
   nome.focus();
 }
 
+/* ---------- Contatos do celular ---------- */
+const TEM_AGENDA = !!(navigator.contacts && navigator.contacts.select);
 async function contatos() {
+  if (!TEM_AGENDA) return telaArquivo();
   let cs;
   try { cs = await navigator.contacts.select(["name", "tel"], { multiple: true }); } catch (_) { return avisar("O celular não abriu os contatos."); }
-  adicionar(cs.map(c => ({ nome: capricho((c.name && c.name[0] || "").trim()), telefone: fone(c.tel && c.tel[0] || "") })).filter(p => p.nome));
+  const ps = cs.map(c => ({ nome: capricho((c.name && c.name[0] || "").trim()), telefone: fone(c.tel && c.tel[0] || "") })).filter(p => p.nome || p.telefone);
+  if (ps.length) telaRevisar(ps);
+}
+
+// iPhone não deixa site abrir os contatos: ela exporta e escolhe o arquivo aqui.
+function telaArquivo() {
+  const arq = el("input", { type: "file", accept: ".vcf,text/vcard,text/x-vcard", hidden: true });
+  arq.onchange = async () => {
+    const f = arq.files[0]; arq.value = "";
+    if (!f) return;
+    const ps = lerVcf(await f.text());
+    if (!ps.length) return avisar("Não achei contatos nesse arquivo.");
+    ps.length > 1 ? telaMarcar(ps) : telaRevisar(ps);
+  };
+  const iphone = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  folha("", el("h2", { textContent: "Trazer dos contatos" }),
+    iphone ? passos("Abra o app Contatos e toque em Listas", "Segure o dedo na lista e toque em Exportar", "Salve em Arquivos", "Volte aqui e escolha o arquivo")
+      : passos("Abra os contatos e escolha Exportar", "Salve o arquivo .vcf", "Volte aqui e escolha o arquivo"),
+    grande("Escolher o arquivo", "verde", () => arq.click()), arq, opcao("Voltar", telaNovo));
+}
+
+function lerVcf(t) {
+  const deQP = (v, l) => { if (!/QUOTED-PRINTABLE/i.test(l)) return v; try { return decodeURIComponent(v.replace(/%/g, "%25").replace(/=([0-9A-F]{2})/gi, "%$1")); } catch (_) { return v; } };
+  const vistos = new Set();
+  return t.replace(/=\r?\n(?=[^\r\n]*)/g, (m, k) => /QUOTED-PRINTABLE[^\n]*$/i.test(t.slice(0, k).split("\n").pop()) || /=[0-9A-F]{2}$/i.test(t.slice(k - 3, k)) ? "" : m)
+    .replace(/\r?\n[ \t]/g, "").split(/BEGIN:VCARD/i).slice(1).map(v => {
+      const campo = n => { const m = v.match(new RegExp("^(?:item\\d+\\.)?(" + n + "[^:\\r\\n]*):(.*)$", "im")); return m ? deQP(m[2].trim(), m[1]) : ""; };
+      const tels = [...v.matchAll(/^(?:item\d+\.)?TEL[^:\r\n]*:(.*)$/gim)].map(m => fone(m[1])).filter(Boolean);
+      // Prefere celular (nono dígito) ao fixo.
+      return { nome: capricho((campo("FN") || campo("N").split(";").slice(0, 2).reverse().join(" ")).replace(/\\([,;])/g, "$1").trim()), telefone: tels.find(x => /9\d{8}$/.test(x)) || tels[0] || "" };
+    }).filter(p => { const k = norm(p.nome); if (!k || vistos.has(k)) return false; return vistos.add(k); }).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+}
+
+// O arquivo traz a agenda inteira: ela procura e marca só quem vai convidar.
+function telaMarcar(ps) {
+  const marcados = new Set(), busca = el("input", { className: "campo", type: "search", placeholder: "Procurar um nome", ariaLabel: "Procurar um nome" });
+  const lista = el("div", { className: "marcar" });
+  const b = grande("Continuar", "verde", () => telaRevisar([...marcados])); b.disabled = true;
+  const pintar = () => lista.replaceChildren(...ps.filter(p => norm(p.nome).includes(norm(busca.value))).slice(0, 200).map(p => {
+    const x = el("button", { type: "button", className: "quem-vai verde", textContent: p.nome, onclick: () => {
+      marcados.has(p) ? marcados.delete(p) : marcados.add(p);
+      x.setAttribute("aria-pressed", marcados.has(p));
+      b.disabled = !marcados.size; b.textContent = marcados.size ? `Continuar com ${marcados.size}` : "Continuar";
+    } });
+    x.setAttribute("aria-pressed", marcados.has(p)); return x;
+  }));
+  busca.oninput = pintar; pintar();
+  folha(`${ps.length} contatos`, el("h2", { textContent: "Quem você vai convidar?" }), busca, lista, el("div", { className: "preso" }, b));
+}
+
+// "Zé Encanador" vira "José Silva" antes de entrar no convite.
+function telaRevisar(ps) {
+  const linhas = ps.map(p => ({ p, campo: el("input", { className: "campo", value: p.nome, autocapitalize: "words", maxLength: 80, placeholder: "Nome da pessoa", ariaLabel: "Nome no convite" }) }));
+  const contar = () => linhas.filter(l => l.campo.value.trim().length > 1).length;
+  const b = grande("", "verde", () => {
+    const vistos = new Set();
+    adicionar(linhas.map(l => ({ ...l.p, nome: capricho(l.campo.value.replace(/\s+/g, " ").trim()) })).filter(p => { const k = norm(p.nome); if (k.length < 2 || vistos.has(k)) return false; return vistos.add(k); }), b);
+  });
+  const pintar = () => { const n = contar(); b.disabled = !n; b.textContent = n === 1 ? "Adicionar 1 pessoa" : `Adicionar ${n} pessoas`; };
+  const caixa = el("div", { className: "revisar" }, ...linhas.map(l => {
+    l.campo.oninput = pintar;
+    const x = el("button", { type: "button", textContent: "×", ariaLabel: "Tirar " + l.p.nome, onclick: () => { l.campo.value = ""; linha.remove(); pintar(); } });
+    const linha = el("div", {}, l.campo, x); return linha;
+  }));
+  pintar();
+  folha("", el("h2", { textContent: "Confira os nomes" }), el("p", { textContent: "É assim que vai aparecer no convite. Toque para corrigir." }), caixa, el("div", { className: "preso" }, b));
 }
 
 async function adicionar(pessoas, botao) {

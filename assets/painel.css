@@ -80,6 +80,12 @@ dialog[open] { animation: subir .22s cubic-bezier(.2, .8, .2, 1); }
 .folha form { display: grid; gap: .9rem; }
 .folha textarea { min-height: 11rem; font-size: 1.15rem; line-height: 1.6; resize: vertical; }
 .folha .recado { min-height: 0; height: 9.5rem; font-size: 1rem; font-weight: 600; line-height: 1.45; resize: none; }
+.marcar, .revisar { display: grid; gap: .6rem; }
+.marcar .quem-vai { width: 100%; }
+.revisar > div { display: grid; grid-template-columns: 1fr 3.4rem; gap: .5rem; }
+.revisar .campo { font-size: 1.15rem; min-height: 3.4rem; }
+.revisar button { border: 2px solid #46536b; border-radius: 1.1rem; background: none; font-size: 1.6rem; font-weight: 800; }
+.preso { position: sticky; bottom: 0; padding: .8rem 0; margin-bottom: -.8rem; background: #0d1220; }
 .folha .erro { color: #ff9ab0; }
 .perigo { color: #ff9ab0; }
 
