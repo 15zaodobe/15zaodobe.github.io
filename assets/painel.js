@@ -313,27 +313,42 @@ function telaMarcar(ps) {
 
 // "Zé Encanador" vira "José Silva" antes de entrar no convite.
 function telaRevisar(ps) {
-  const linhas = ps.map(p => ({
-    nome: el("input", { className: "campo", value: p.nome, autocapitalize: "words", maxLength: 80, placeholder: "Nome da pessoa", ariaLabel: "Nome no convite" }),
-    tel: el("input", { className: "campo tel", type: "tel", value: verFone(p.telefone), placeholder: "Sem número. WhatsApp com DDD", ariaLabel: "WhatsApp de " + p.nome })
-  }));
-  const contar = () => linhas.filter(l => l.nome.value.trim().length > 1).length;
+  const entrada = (valor, dica, rotulo, tipo) => el("input", { className: "campo" + (tipo === "tel" ? " tel" : ""), type: tipo || "text", value: valor, placeholder: dica, ariaLabel: rotulo, autocomplete: "off", autocapitalize: "words", maxLength: 80 });
+  const linhas = ps.map(p => ({ nome: entrada(p.nome, "Nome da pessoa", "Nome no convite"), tel: entrada(verFone(p.telefone), "Sem número. WhatsApp com DDD", "WhatsApp de " + p.nome, "tel"), junto: [] }));
+  const ok = x => x.value.trim().length > 1, limpo = x => capricho(x.value.replace(/\s+/g, " ").trim());
   const b = grande("", "verde", () => {
-    const ruim = linhas.find(l => l.nome.value.trim() && l.tel.value.trim() && !fone(l.tel.value));
+    const ruim = linhas.find(l => ok(l.nome) && l.tel.value.trim() && !fone(l.tel.value));
     if (ruim) { avisar("Confira o número de " + ruim.nome.value); ruim.tel.focus(); return; }
     const vistos = new Set();
-    adicionar(linhas.map(l => ({ nome: capricho(l.nome.value.replace(/\s+/g, " ").trim()), telefone: fone(l.tel.value) })).filter(p => { const k = norm(p.nome); if (k.length < 2 || vistos.has(k)) return false; return vistos.add(k); }), b);
+    adicionar(linhas.filter(l => ok(l.nome)).map(l => ({ nome: limpo(l.nome), telefone: fone(l.tel.value), junto: l.junto.filter(ok).map(limpo) })).filter(p => { const k = norm(p.nome); if (vistos.has(k)) return false; return vistos.add(k); }), b);
   });
-  const pintar = () => { const n = contar(); b.disabled = !n; b.textContent = n === 1 ? "Adicionar 1 pessoa" : `Adicionar ${n} pessoas`; };
+  const pintar = () => {
+    const vale = linhas.filter(l => ok(l.nome)), n = vale.reduce((t, l) => t + 1 + l.junto.filter(ok).length, 0);
+    b.disabled = !n; b.textContent = n === 1 ? "Adicionar 1 pessoa" : `Adicionar ${n} pessoas`;
+    for (const l of linhas) {
+      const nomes = [l.nome, ...l.junto].filter(ok).map(x => ({ nome: limpo(x) }));
+      l.previa.hidden = nomes.length < 2; l.previa.textContent = nomes.length > 1 ? `No convite: “Ei, ${chamar(nomes)}!”` : "";
+    }
+  };
+  const tirar = (rotulo, onclick) => el("button", { type: "button", className: "x", textContent: "×", ariaLabel: rotulo, onclick });
   const caixa = el("div", { className: "revisar" }, ...linhas.map(l => {
     l.nome.oninput = pintar;
-    const x = el("button", { type: "button", textContent: "×", ariaLabel: "Tirar " + l.nome.value, onclick: () => { l.nome.value = l.tel.value = ""; linha.remove(); pintar(); } });
-    const linha = el("div", {}, l.nome, x, l.tel); return linha;
+    l.previa = el("p", { className: "previa" });
+    const lugar = el("div", { className: "juntos" });
+    const mais = el("button", { type: "button", className: "mais-um", textContent: "+ Alguém vai junto", onclick: () => {
+      const x = entrada("", "Nome de quem vai junto", "Nome de quem vai junto"); x.oninput = pintar;
+      const par = el("div", {}, x, tirar("Tirar quem vai junto", () => { l.junto.splice(l.junto.indexOf(x), 1); par.remove(); mais.hidden = false; pintar(); }));
+      l.junto.push(x); lugar.append(par); mais.hidden = l.junto.length >= JUNTO.length; x.focus();
+    } });
+    const linha = el("section", {}, el("div", {}, l.nome, tirar("Tirar " + l.nome.value, () => { l.nome.value = l.tel.value = ""; l.junto.length = 0; linha.remove(); pintar(); })), l.tel, lugar, l.previa, mais);
+    return linha;
   }));
   pintar();
   const sem = ps.filter(p => !p.telefone).length;
-  folha("", el("h2", { textContent: "Confira os nomes" }), el("p", { textContent: "É assim que vai aparecer no convite. Toque para corrigir." }),
-    sem ? el("p", { className: "falta", textContent: sem === 1 ? "1 contato veio sem número." : `${sem} contatos vieram sem número.` }) : null, caixa, el("div", { className: "preso" }, b));
+  const falta = sem && sem === ps.length && TEM_AGENDA ? "Os números não vieram. Na janela dos contatos, deixe “Telefone” marcado, no alto da tela."
+    : sem === 1 ? "1 contato veio sem número." : `${sem} contatos vieram sem número.`;
+  folha("", el("h2", { textContent: "Confira os convidados" }), el("p", { textContent: "Os nomes aparecem assim no convite. Toque para corrigir." }),
+    sem ? el("p", { className: "falta", textContent: falta }) : null, caixa, el("div", { className: "preso" }, b));
 }
 
 async function adicionar(pessoas, botao) {
@@ -570,7 +585,7 @@ function telaTirar(c) {
 
 /* ---------- Mais opções ---------- */
 $("mais").onclick = () => folha("", el("h2", { textContent: "Mais opções" }),
-  opcao("Colar uma lista de nomes", telaLista), opcao("Cobrar quem não respondeu", telaCobrar), opcao("Lembrar todo mundo", () => lembrarTodos()), opcao("Baixar a lista em planilha", baixar), opcao("Sair do painel", () => sair()));
+  opcao("Colar uma lista de nomes", telaLista), opcao("Cobrar quem não respondeu", telaCobrar), opcao("Lembrar todo mundo", () => lembrarTodos()), opcao("Baixar a lista em planilha", baixar), opcao("Sair do painel", () => sair()), el("p", { textContent: "Versão " + ((document.querySelector("script[src*='painel.js']") || { src: "" }).src.split("v=")[1] || "de teste") }));
 
 function baixar() {
   const rot = { sim: "Vai", nao: "Não vai", pendente: "Sem resposta" };

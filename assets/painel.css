@@ -82,12 +82,14 @@ dialog[open] { animation: subir .22s cubic-bezier(.2, .8, .2, 1); }
 .folha .recado { min-height: 0; height: 9.5rem; font-size: 1rem; font-weight: 600; line-height: 1.45; resize: none; }
 .marcar, .revisar { display: grid; gap: .6rem; }
 .marcar .quem-vai { width: 100%; }
-.revisar > div { display: grid; grid-template-columns: 1fr 3.4rem; gap: .5rem; }
+.revisar section { display: grid; gap: .5rem; padding-bottom: 1rem; border-bottom: 1px solid #2a3242; }
+.revisar section > div:not(.juntos), .juntos > div { display: grid; grid-template-columns: 1fr 3.4rem; gap: .5rem; }
+.juntos { display: grid; gap: .5rem; } .juntos:empty { display: none; }
 .revisar .campo { font-size: 1.15rem; min-height: 3.4rem; }
-.revisar > div { padding-bottom: .9rem; border-bottom: 1px solid #2a3242; }
-.revisar .tel { grid-column: 1 / -1; font-size: 1.05rem; min-height: 3rem; font-weight: 600; }
+.revisar .tel { font-size: 1.05rem; min-height: 3rem; font-weight: 600; }
+.revisar .x { border: 2px solid #46536b; border-radius: 1.1rem; background: none; font-size: 1.6rem; font-weight: 800; }
+.revisar .mais-um { justify-self: start; min-height: 3rem; border: 0; background: none; color: var(--verde); font-weight: 800; font-size: 1.1rem; }
 .folha p.falta { color: var(--amarelo); font-weight: 800; }
-.revisar button { border: 2px solid #46536b; border-radius: 1.1rem; background: none; font-size: 1.6rem; font-weight: 800; }
 .preso { position: sticky; bottom: 0; padding: .8rem 0; margin-bottom: -.8rem; background: #0d1220; }
 .tipos { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: .5rem; }
 .tipos .opcao { padding: .5rem .3rem; font-size: 1.05rem; }
