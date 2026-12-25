@@ -63,7 +63,7 @@ API.chamar("estado").then(r => {
 /* ---------- Tela principal ---------- */
 // Um convite pode ter até nove pessoas: o convidado e oito que vão junto. O placar conta pessoas.
 const JUNTO = ["pai", "mae", "p3", "p4", "p5", "p6", "p7", "p8"]; // nomes das colunas na planilha
-const chamar = ps => ps.length > 3 ? ps[0].nome + " e família" : juntar(ps.map(p => p.nome));
+const chamar = ps => ps.length > 2 ? ps[0].nome + " e família" : juntar(ps.map(p => p.nome));
 const pessoasDe = c => [["eu", "nome", "status"], ...JUNTO.map(q => [q, q, q + "Status"])].filter(p => c[p[1]]).map(([quem, n, campo]) => ({ quem, nome: c[n], campo, status: c[campo] || "pendente" }));
 const tem = (c, status) => pessoasDe(c).some(p => p.status === status);
 const contar = status => dados.reduce((n, c) => n + pessoasDe(c).filter(p => !status || p.status === status).length, 0);
@@ -204,28 +204,56 @@ function botaoZap(c, texto, cor, depois, tipo) {
 }
 
 /* ---------- Convidar alguém ---------- */
-$("novo").onclick = () => telaNovo();
+$("novo").onclick = () => { tipoNovo = "um"; telaNovo(); };
+let tipoNovo = "um";
 function telaNovo() {
-  const nome = el("input", { className: "campo", placeholder: "Nome da pessoa", autocomplete: "off", autocapitalize: "words", maxLength: 80, enterKeyHint: "done" });
-  nome.setAttribute("aria-label", "Nome da pessoa");
+  const TIPOS = { um: ["Uma pessoa", 1], casal: ["Casal", 2], familia: ["Família", 3] };
+  const escolha = el("div", { className: "tipos", role: "group", ariaLabel: "Tipo de convite" }), caixa = el("div", { style: "display:grid;gap:.6rem" });
+  const previa = el("p", { className: "previa" }), campos = [];
+  const mais = opcao("Adicionar mais uma pessoa", () => { abrirCampo().focus(); });
   const b = el("button", { type: "submit", className: "grande verde", textContent: "Criar convite" });
-  const f = el("form", {}, nome, b);
+  const agenda = opcao("Escolher nos meus contatos", contatos);
+  const limpo = x => (separar(x.value.replace(/[,;\t]/g, " "))[0] || {}).nome || "";
+  const pintar = () => {
+    const nomes = campos.map(limpo).filter(Boolean);
+    previa.textContent = nomes.length > 1 ? `No convite: “Ei, ${chamar(nomes.map(nome => ({ nome })))}!”` : "";
+    previa.hidden = nomes.length < 2;
+  };
+  const abrirCampo = valor => {
+    const n = campos.length, rotulo = tipoNovo === "um" ? "Nome da pessoa" : n === 0 ? "Primeiro nome no convite" : tipoNovo === "casal" ? "Nome do par" : "Mais alguém da família";
+    const x = el("input", { className: "campo", value: valor || "", placeholder: rotulo, ariaLabel: rotulo, autocomplete: "off", autocapitalize: "words", maxLength: 80, enterKeyHint: "done", oninput: pintar });
+    campos.push(x); caixa.append(x); mais.hidden = tipoNovo !== "familia" || campos.length > JUNTO.length; return x;
+  };
+  const montar = () => {
+    const antes = campos.map(x => x.value); // trocar de tipo não apaga o que já foi escrito
+    campos.length = 0; caixa.replaceChildren();
+    const qtd = Math.max(TIPOS[tipoNovo][1], tipoNovo === "familia" ? antes.length : 0);
+    for (let n = 0; n < qtd; n++) abrirCampo(antes[n]);
+    escolha.replaceChildren(...Object.entries(TIPOS).map(([k, [rotulo]]) => {
+      const t = opcao(rotulo, () => { tipoNovo = k; montar(); }, "verde"); t.setAttribute("aria-pressed", k === tipoNovo); return t;
+    }));
+    agenda.hidden = tipoNovo !== "um"; pintar();
+  };
+  const f = el("form", {}, caixa, mais, previa, b);
   f.onsubmit = async e => {
     e.preventDefault();
-    const [p] = separar(nome.value.replace(/[,;\t]/g, " "));
-    if (!p) { avisar("Escreva o nome da pessoa"); nome.focus(); return; }
+    const nomes = campos.map(limpo).filter(Boolean);
+    if (!nomes.length) { avisar("Escreva o nome da pessoa"); campos[0].focus(); return; }
+    if (tipoNovo !== "um" && nomes.length < 2) { avisar(tipoNovo === "casal" ? "Escreva os dois nomes" : "Escreva quem é da família"); campos.find(x => !limpo(x)).focus(); return; }
     b.disabled = true; b.textContent = "Criando…";
-    const r = await pedir("importar", { pessoas: [p] });
+    const r = await pedir("importar", { pessoas: [{ nome: nomes[0], telefone: "", junto: nomes.slice(1) }] });
     b.disabled = false; b.textContent = "Criar convite";
     if (!r) return;
     dados = r.convidados; desenhar();
-    const c = dados.find(x => norm(x.nome) === norm(p.nome));
+    const c = dados.find(x => norm(x.nome) === norm(nomes[0]));
     if (r.repetidos) avisar(c.nome + " já estava na lista");
+    const repetido = dados.find(x => x.id !== c.id && nomes.slice(1).some(n => norm(n) === norm(x.nome)));
+    if (repetido) avisar(repetido.nome + " também está na lista sozinho e conta duas vezes");
     telaEnviar([c.id], 0, true);
   };
-  folha("", el("h2", { textContent: "Quem você vai convidar?" }), f,
-    opcao("Escolher nos meus contatos", contatos));
-  nome.focus();
+  montar();
+  folha("", el("h2", { textContent: "Quem você vai convidar?" }), escolha, f, agenda);
+  campos[0].focus();
 }
 
 /* ---------- Contatos do celular ---------- */
@@ -363,7 +391,7 @@ function telaEnviar(ids, i, avulso, enviado) {
     avulso ? grande("Convidar outra pessoa", "verde", telaNovo) : grande(ultimo || !prox ? "Terminar" : `Próximo: ${prox.nome}`, "verde", adiante),
     botaoZap(c, "Não foi? Mandar de novo", "", () => {}));
   folha(conta,
-    el("h2", { textContent: c.nome }),
+    el("h2", { textContent: chamar(pessoasDe(c)) }),
     el("p", { textContent: c.telefone ? "O WhatsApp abre com a mensagem pronta. É só enviar." : "O WhatsApp abre com a mensagem pronta. Escolha o contato e envie." }),
     botaoZap(c, "Enviar no WhatsApp", "verde", () => telaEnviar(ids, i, avulso, true)),
     el("div", { className: "par" }, opcaoFamilia(c, () => telaEnviar(ids, i, avulso)), opcao("Trocar o nome", () => telaNome(c, () => telaEnviar(ids, i, avulso)))),
