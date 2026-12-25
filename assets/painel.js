@@ -262,7 +262,7 @@ async function contatos() {
   if (!TEM_AGENDA) return telaArquivo();
   let cs;
   try { cs = await navigator.contacts.select(["name", "tel"], { multiple: true }); } catch (_) { return avisar("O celular não abriu os contatos."); }
-  const ps = cs.map(c => ({ nome: capricho((c.name && c.name[0] || "").trim()), telefone: fone(c.tel && c.tel[0] || "") })).filter(p => p.nome || p.telefone);
+  const ps = cs.map(c => ({ nome: capricho((c.name && c.name[0] || "").trim()), telefone: melhorFone(c.tel) })).filter(p => p.nome || p.telefone);
   if (ps.length) telaRevisar(ps);
 }
 
@@ -289,9 +289,8 @@ function lerVcf(t) {
   return t.replace(/=\r?\n(?=[^\r\n]*)/g, (m, k) => /QUOTED-PRINTABLE[^\n]*$/i.test(t.slice(0, k).split("\n").pop()) || /=[0-9A-F]{2}$/i.test(t.slice(k - 3, k)) ? "" : m)
     .replace(/\r?\n[ \t]/g, "").split(/BEGIN:VCARD/i).slice(1).map(v => {
       const campo = n => { const m = v.match(new RegExp("^(?:item\\d+\\.)?(" + n + "[^:\\r\\n]*):(.*)$", "im")); return m ? deQP(m[2].trim(), m[1]) : ""; };
-      const tels = [...v.matchAll(/^(?:item\d+\.)?TEL[^:\r\n]*:(.*)$/gim)].map(m => fone(m[1])).filter(Boolean);
-      // Prefere celular (nono dígito) ao fixo.
-      return { nome: capricho((campo("FN") || campo("N").split(";").slice(0, 2).reverse().join(" ")).replace(/\\([,;])/g, "$1").trim()), telefone: tels.find(x => /9\d{8}$/.test(x)) || tels[0] || "" };
+      const tels = [...v.matchAll(/^(?:item\d+\.)?TEL[^:\r\n]*:(.*)$/gim)].map(m => m[1]);
+      return { nome: capricho((campo("FN") || campo("N").split(";").slice(0, 2).reverse().join(" ")).replace(/\\([,;])/g, "$1").trim()), telefone: melhorFone(tels) };
     }).filter(p => { const k = norm(p.nome); if (!k || vistos.has(k)) return false; return vistos.add(k); }).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
 }
 
@@ -314,20 +313,27 @@ function telaMarcar(ps) {
 
 // "Zé Encanador" vira "José Silva" antes de entrar no convite.
 function telaRevisar(ps) {
-  const linhas = ps.map(p => ({ p, campo: el("input", { className: "campo", value: p.nome, autocapitalize: "words", maxLength: 80, placeholder: "Nome da pessoa", ariaLabel: "Nome no convite" }) }));
-  const contar = () => linhas.filter(l => l.campo.value.trim().length > 1).length;
+  const linhas = ps.map(p => ({
+    nome: el("input", { className: "campo", value: p.nome, autocapitalize: "words", maxLength: 80, placeholder: "Nome da pessoa", ariaLabel: "Nome no convite" }),
+    tel: el("input", { className: "campo tel", type: "tel", value: verFone(p.telefone), placeholder: "Sem número. WhatsApp com DDD", ariaLabel: "WhatsApp de " + p.nome })
+  }));
+  const contar = () => linhas.filter(l => l.nome.value.trim().length > 1).length;
   const b = grande("", "verde", () => {
+    const ruim = linhas.find(l => l.nome.value.trim() && l.tel.value.trim() && !fone(l.tel.value));
+    if (ruim) { avisar("Confira o número de " + ruim.nome.value); ruim.tel.focus(); return; }
     const vistos = new Set();
-    adicionar(linhas.map(l => ({ ...l.p, nome: capricho(l.campo.value.replace(/\s+/g, " ").trim()) })).filter(p => { const k = norm(p.nome); if (k.length < 2 || vistos.has(k)) return false; return vistos.add(k); }), b);
+    adicionar(linhas.map(l => ({ nome: capricho(l.nome.value.replace(/\s+/g, " ").trim()), telefone: fone(l.tel.value) })).filter(p => { const k = norm(p.nome); if (k.length < 2 || vistos.has(k)) return false; return vistos.add(k); }), b);
   });
   const pintar = () => { const n = contar(); b.disabled = !n; b.textContent = n === 1 ? "Adicionar 1 pessoa" : `Adicionar ${n} pessoas`; };
   const caixa = el("div", { className: "revisar" }, ...linhas.map(l => {
-    l.campo.oninput = pintar;
-    const x = el("button", { type: "button", textContent: "×", ariaLabel: "Tirar " + l.p.nome, onclick: () => { l.campo.value = ""; linha.remove(); pintar(); } });
-    const linha = el("div", {}, l.campo, x); return linha;
+    l.nome.oninput = pintar;
+    const x = el("button", { type: "button", textContent: "×", ariaLabel: "Tirar " + l.nome.value, onclick: () => { l.nome.value = l.tel.value = ""; linha.remove(); pintar(); } });
+    const linha = el("div", {}, l.nome, x, l.tel); return linha;
   }));
   pintar();
-  folha("", el("h2", { textContent: "Confira os nomes" }), el("p", { textContent: "É assim que vai aparecer no convite. Toque para corrigir." }), caixa, el("div", { className: "preso" }, b));
+  const sem = ps.filter(p => !p.telefone).length;
+  folha("", el("h2", { textContent: "Confira os nomes" }), el("p", { textContent: "É assim que vai aparecer no convite. Toque para corrigir." }),
+    sem ? el("p", { className: "falta", textContent: sem === 1 ? "1 contato veio sem número." : `${sem} contatos vieram sem número.` }) : null, caixa, el("div", { className: "preso" }, b));
 }
 
 async function adicionar(pessoas, botao) {
@@ -353,7 +359,19 @@ function telaLista() {
   folha("", el("h2", { textContent: "Cole a lista aqui" }), el("p", { textContent: "Um nome em cada linha. Telefone e quem vai junto são opcionais: Ana Souza; 13 99999-0000; com Carlos; com Marta" }), t, b);
 }
 
-const fone = t => { const d = String(t).replace(/\D/g, "").replace(/^0+/, ""); return d.length >= 10 && d.length <= 15 ? d : ""; };
+// Aceita o número do jeito que estiver salvo no celular. Sem DDD, usa o 13 (Baixada Santista).
+const DDD = "13";
+const fone = t => {
+  const cru = String(t || "").trim(); let d = cru.replace(/\D/g, "");
+  if (/^(\+|00)/.test(cru)) { d = d.replace(/^00/, ""); if (!d.startsWith("55")) return d.length >= 12 && d.length <= 15 ? d : ""; } // outro país; com até 11 dígitos a planilha confundiria com número daqui
+  else if (d.startsWith("0")) { d = d.replace(/^0+/, ""); if (d.length === 12 || d.length === 13) d = d.slice(2); } // 0 + operadora + DDD
+  if ((d.length === 12 || d.length === 13) && d.startsWith("55")) d = d.slice(2);
+  if (d.length === 8 || d.length === 9) d = DDD + d;
+  if (d.length === 10 && /[6-9]/.test(d[2])) d = d.slice(0, 2) + "9" + d.slice(2); // celular antigo, sem o nono dígito
+  return d.length === 10 || d.length === 11 ? "55" + d : "";
+};
+const melhorFone = ts => { const v = [...(ts || [])].map(fone).filter(Boolean); return v.find(x => /^55\d\d9\d{8}$/.test(x)) || v[0] || ""; };
+const verFone = t => /^55\d{10,11}$/.test(t || "") ? `(${t.slice(2, 4)}) ${t.slice(4, -4)}-${t.slice(-4)}` : t ? "+" + t : "";
 // "maria da silva" ou "MARIA DA SILVA" viram "Maria da Silva"; nome já escrito certo não muda.
 const capricho = n => n !== n.toLowerCase() && n !== n.toUpperCase() ? n
   : n.toLowerCase().split(" ").map((p, i) => i && /^(de|da|do|das|dos|e)$/.test(p) ? p : p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
@@ -392,9 +410,9 @@ function telaEnviar(ids, i, avulso, enviado) {
     botaoZap(c, "Não foi? Mandar de novo", "", () => {}));
   folha(conta,
     el("h2", { textContent: chamar(pessoasDe(c)) }),
-    el("p", { textContent: c.telefone ? "O WhatsApp abre com a mensagem pronta. É só enviar." : "O WhatsApp abre com a mensagem pronta. Escolha o contato e envie." }),
+    el("p", { textContent: c.telefone ? `Vai direto para ${verFone(c.telefone)}. É só enviar.` : "O WhatsApp abre com a mensagem pronta. Escolha o contato e envie." }),
     botaoZap(c, "Enviar no WhatsApp", "verde", () => telaEnviar(ids, i, avulso, true)),
-    el("div", { className: "par" }, opcaoFamilia(c, () => telaEnviar(ids, i, avulso)), opcao("Trocar o nome", () => telaNome(c, () => telaEnviar(ids, i, avulso)))),
+    el("div", { className: "par" }, opcaoFamilia(c, () => telaEnviar(ids, i, avulso)), opcao("Nome e WhatsApp", () => telaNome(c, () => telaEnviar(ids, i, avulso)))),
     !avulso && opcao("Pular", adiante));
 }
 function telaFim() {
@@ -484,14 +502,14 @@ function telaPessoa(id) {
   };
   const texto = ps.every(p => p.status === "pendente") ? (c.enviadoEm ? "Recebeu o convite e ainda não respondeu" : "Ainda não recebeu o convite")
     : um ? (c.status === "sim" ? "Confirmou que vai" : "Avisou que não vai") : "Veja abaixo quem vai";
-  folha("", el("h2", { textContent: c.nome }), el("p", { textContent: texto }),
+  folha("", el("h2", { textContent: c.nome }), el("p", { textContent: texto + (c.telefone ? ". " + verFone(c.telefone) : "") }),
     ...(c.enviadoEm && tem(c, "pendente")
       ? [botaoZap(c, "Cobrar resposta", "verde", () => telaPessoa(id), "cobranca"), botaoZap(c, "Mandar o convite de novo", "", () => telaPessoa(id))]
       : [botaoZap(c, c.enviadoEm ? "Mandar de novo" : "Enviar no WhatsApp", "verde", () => telaPessoa(id))]),
     um && el("h3", { textContent: "Falou com você? Marque aqui" }),
     ...ps.flatMap(p => [!um && el("h3", { className: "pessoa", textContent: p.nome }),
       el("div", { className: "par" }, marcar(p, "sim", "Vai", "verde"), marcar(p, "nao", "Não vai", "rosa"))]),
-    el("div", { className: "par", style: "margin-top:.7rem" }, opcaoFamilia(c, () => telaPessoa(id)), opcao("Trocar o nome", () => telaNome(c, () => telaPessoa(id)))),
+    el("div", { className: "par", style: "margin-top:.7rem" }, opcaoFamilia(c, () => telaPessoa(id)), opcao("Nome e WhatsApp", () => telaNome(c, () => telaPessoa(id)))),
     opcao("Tirar da lista", () => telaTirar(c), "perigo"));
 }
 
@@ -525,17 +543,19 @@ function telaNome(c, voltar) {
   const nome = el("input", { className: "campo", value: c.nome, autocapitalize: "words", maxLength: 80 });
   nome.setAttribute("aria-label", "Nome");
   const b = el("button", { type: "submit", className: "grande verde", textContent: "Salvar" });
-  const f = el("form", {}, nome, b);
+  const tel = el("input", { className: "campo", type: "tel", value: verFone(c.telefone), placeholder: "WhatsApp com DDD", ariaLabel: "WhatsApp" });
+  const f = el("form", {}, nome, tel, b);
   f.onsubmit = async e => {
     e.preventDefault();
+    if (tel.value.trim() && !fone(tel.value)) { avisar("Confira o número, com DDD"); tel.focus(); return; }
     const novo = capricho(nome.value.trim());
     if (novo.length < 2) return avisar("Escreva o nome da pessoa");
     b.disabled = true; b.textContent = "Salvando…";
-    const r = await pedir("editar", { id: c.id, nome: novo, telefone: c.telefone });
+    const r = await pedir("editar", { id: c.id, nome: novo, telefone: fone(tel.value) });
     if (r) { dados = r.convidados; desenhar(); const x = achar(c.id); if (x) Object.assign(c, x); voltar(); }
     else { b.disabled = false; b.textContent = "Salvar"; }
   };
-  folha("", el("h2", { textContent: "Como o nome aparece no convite?" }), f, opcao("Voltar", voltar));
+  folha("", el("h2", { textContent: "Nome no convite e WhatsApp" }), f, opcao("Voltar", voltar));
 }
 
 function telaTirar(c) {
