@@ -171,8 +171,10 @@ async function buscar() {
   if (!r.ok) return estado("Seu convite não carregou", "Confira a internet e tente de novo.", true);
   pessoas = r.pessoas;
   const nomes = juntar(pessoas.map(p => p.nome)), varios = pessoas.length > 1;
-  $("oi").textContent = `Ei, ${nomes}!`;
-  $("quem").textContent = nomes + ",";
+  // Quatro ou mais: "Ana e família" cabe na capa; os nomes aparecem em "Só alguns".
+  const chamado = pessoas.length > 3 ? pessoas[0].nome + " e família" : nomes;
+  $("oi").textContent = `Ei, ${chamado}!`;
+  $("quem").textContent = chamado + ",";
   if (varios) {
     $("pra").textContent = "Tem um convite só pra vocês";
     $("pergunta").textContent = "vocês vão?";
@@ -189,7 +191,7 @@ async function buscar() {
       return b;
     }));
   }
-  // Se o pai ou a mãe entrou depois da resposta, pergunta de novo.
+  // Se alguém entrou no convite depois da resposta, pergunta de novo.
   pessoas.some(p => p.status === "pendente") ? painel("form") : mostrar(r);
 }
 $("de-novo").onclick = buscar;
