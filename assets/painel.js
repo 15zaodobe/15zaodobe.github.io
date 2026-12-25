@@ -1,0 +1,458 @@
+const $ = id => document.getElementById(id);
+const norm = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+const el = (tag, props = {}, ...filhos) => { const n = Object.assign(document.createElement(tag), props); n.append(...filhos.filter(Boolean)); return n; };
+const ZAP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4z"/></svg>';
+const CHAVE = API.teste ? "be15-painel-teste" : "be15-painel";
+let token = null, dados = [], filtro = "todos", ocupado = 0;
+$("teste").hidden = !API.teste;
+
+const ERROS = {
+  senha: "Não é essa senha. Tente de novo.",
+  travado: "Foram muitas senhas erradas. Espere 5 minutos e tente de novo.",
+  sem_senha: "A senha ainda não foi criada. Abra a página de novo.",
+  ja_tem: "A senha já foi criada. Abra a página de novo e entre com ela.",
+  curta: "Use 8 letras ou números, no mínimo.",
+  rede: "Sem internet agora. Tente de novo."
+};
+let tAviso;
+function avisar(t) {
+  const a = $("aviso"); a.textContent = t;
+  // popover fica por cima da folha aberta
+  if (a.showPopover) { if (a.matches(":popover-open")) a.hidePopover(); a.showPopover(); } else a.style.display = "block";
+  clearTimeout(tAviso); tAviso = setTimeout(() => a.hidePopover ? a.hidePopover() : a.style.display = "none", 3000);
+}
+function guardar(t) { token = t; try { t ? localStorage.setItem(CHAVE, t) : localStorage.removeItem(CHAVE); } catch (_) {} }
+
+async function pedir(acao, d = {}, quieto) {
+  ocupado++;
+  const r = await API.chamar(acao, { ...d, token });
+  ocupado--;
+  if (r.erro === "sessao") { sair("Entre de novo, por favor."); return null; }
+  if (!r.ok) { if (!quieto) avisar(ERROS[r.erro] || "Não foi salvo. Tente de novo."); return null; }
+  if (r.convidados && !ocupado) { dados = r.convidados; desenhar(); }
+  return r;
+}
+
+/* ---------- Entrar ---------- */
+function falha(t) { $("erro").textContent = t; $("erro").hidden = !t; }
+function sair(msg) { guardar(null); dados = []; if ($("folha").open) $("folha").close(); $("painel").hidden = true; $("entrada").hidden = false; falha(msg || ""); }
+async function abrir() {
+  if (!await pedir("listar")) return false;
+  $("entrada").hidden = true; $("painel").hidden = false;
+  return true;
+}
+$("ver").onchange = () => $("senha").type = $("ver").checked ? "text" : "password";
+$("login").onsubmit = async e => {
+  e.preventDefault(); falha("");
+  const b = e.target.querySelector("button"); b.disabled = true; b.textContent = "Entrando…";
+  const r = await API.chamar(criando ? "criarSenha" : "entrar", { senha: $("senha").value.trim() });
+  if (r.ok) { criando = false; document.querySelector("label[for=senha]").textContent = "Qual é a senha?"; guardar(r.token); $("senha").value = ""; if (!await abrir()) falha(ERROS.rede); }
+  else falha(ERROS[r.erro] || "Não deu para entrar. Tente de novo.");
+  b.disabled = false; b.textContent = criando && !r.ok ? "Criar senha" : "Entrar";
+};
+// Primeiro acesso de todos: quem abre o painel cria a senha.
+let criando = false;
+API.chamar("estado").then(r => {
+  if (!r.semSenha) return;
+  criando = true; token = null;
+  document.querySelector("label[for=senha]").textContent = "Crie a senha do painel";
+  $("senha").autocomplete = "new-password"; $("senha").minLength = 8;
+  $("login").querySelector("button").textContent = "Criar senha";
+});
+
+/* ---------- Tela principal ---------- */
+// Um convite pode ter até três pessoas: o convidado, o pai e a mãe. O placar conta pessoas.
+const pessoasDe = c => [["eu", "nome", "status"], ["pai", "pai", "paiStatus"], ["mae", "mae", "maeStatus"]].filter(p => c[p[1]]).map(([quem, n, campo]) => ({ quem, nome: c[n], campo, status: c[campo] || "pendente" }));
+const tem = (c, status) => pessoasDe(c).some(p => p.status === status);
+const contar = status => dados.reduce((n, c) => n + pessoasDe(c).filter(p => !status || p.status === status).length, 0);
+const juntar = ns => ns.join(", ").replace(/, ([^,]*)$/, " e $1");
+const naoEnviado = c => !c.enviadoEm && pessoasDe(c).every(p => p.status === "pendente");
+// Lembrete: "hoje" no dia da festa, "amanhã" na véspera, vazio no resto do ano. No modo teste, sempre "hoje".
+const quando = () => { const d = new Date(), k = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); return API.teste || k === 20270117 ? "hoje" : k === 20270116 ? "amanhã" : ""; };
+const paraLembrar = () => dados.filter(c => tem(c, "sim") && !c.lembradoEm).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+// Cobrar: recebeu o convite há 3 dias ou mais, não respondeu e não foi cobrado nos últimos 3 dias. Some na véspera da festa.
+const faz3dias = d => Date.now() - new Date(d) >= 3 * 86400000;
+const paraCobrar = () => !API.teste && Date.now() >= new Date("2027-01-16T00:00-03:00") ? [] : dados.filter(c => tem(c, "pendente") && c.enviadoEm && (API.teste || faz3dias(c.enviadoEm)) && (!c.cobradoEm || faz3dias(c.cobradoEm)))
+  .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+const GRUPOS = {
+  sim: ["Vão", "verde", "Quem vai"],
+  pendente: ["Sem resposta", "amarelo", "Quem não respondeu"],
+  nao: ["Não vão", "rosa", "Quem não vai"]
+};
+const selo = c => {
+  const ps = pessoasDe(c), vao = ps.filter(p => p.status === "sim").length;
+  if (ps.every(p => p.status === "pendente")) return c.enviadoEm ? ["Sem resposta", "amarelo"] : ["Não enviado", ""];
+  if (ps.length === 1) return vao ? ["Vai", "verde"] : ["Não vai", "rosa"];
+  if (!vao) return tem(c, "pendente") ? ["Falta alguém", "amarelo"] : ["Não vão", "rosa"];
+  return vao === ps.length ? [ps.length === 2 ? "Vão os 2" : "Vão os 3", "verde"] : [vao === 1 ? "Vai 1" : `Vão ${vao}`, "verde"];
+};
+
+function desenhar() {
+  $("placar").replaceChildren(...Object.entries(GRUPOS).map(([k, [rotulo, cor]]) => {
+    const b = el("button", { type: "button", className: cor, onclick: () => { filtro = filtro === k ? "todos" : k; desenhar(); } },
+      el("strong", { textContent: contar(k) }), rotulo);
+    b.setAttribute("aria-pressed", filtro === k);
+    return b;
+  }));
+  const lembrar = !quando() ? 0 : dados.filter(c => tem(c, "sim")).length;
+  $("lembrar").hidden = !lembrar;
+  $("lembrar").textContent = "Lembrar todo mundo";
+  const cobrar = paraCobrar().length;
+  $("cobrar").hidden = !cobrar;
+  $("cobrar").textContent = `Cobrar quem não respondeu (${cobrar})`;
+  const faltam = dados.filter(naoEnviado).length;
+  $("fila").hidden = !faltam;
+  $("fila").textContent = faltam === 1 ? "Enviar 1 convite que falta" : `Enviar ${faltam} convites que faltam`;
+
+  $("busca").hidden = dados.length < 9;
+  const q = $("busca").hidden ? "" : norm($("busca").value);
+  const grupo = dados.filter(c => filtro === "todos" || tem(c, filtro));
+  const itens = grupo.filter(c => pessoasDe(c).some(p => norm(p.nome).includes(q))).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+  $("titulo").textContent = `${filtro === "todos" ? "Convidados" : GRUPOS[filtro][2]} (${contar(filtro === "todos" ? "" : filtro)})`;
+  $("todos").hidden = filtro === "todos";
+  $("lista").replaceChildren(...itens.map(c => {
+    const [t, cor] = selo(c);
+    return el("li", {}, el("button", { type: "button", onclick: () => telaPessoa(c.id) },
+      el("span", { className: "nome", textContent: c.nome }, familiaDe(c)), el("span", { className: "selo " + cor, textContent: t })));
+  }));
+  $("vazio").hidden = itens.length > 0;
+  $("vazio").textContent = !dados.length ? "Ninguém na lista ainda. Toque em “Convidar alguém” para começar." : q ? "Não achei esse nome." : "Ninguém aqui por enquanto.";
+}
+function familiaDe(c) {
+  const ps = pessoasDe(c);
+  if (ps.length < 2) return null;
+  const alguns = filtro === "todos" ? ps : ps.filter(p => p.status === filtro);
+  const texto = alguns.length === ps.length ? "com " + juntar(ps.slice(1).map(p => p.nome))
+    : (filtro === "pendente" ? "Falta: " : "Só ") + juntar(alguns.map(p => p.nome));
+  return el("small", { textContent: texto });
+}
+$("busca").oninput = desenhar;
+$("todos").onclick = () => { filtro = "todos"; desenhar(); };
+
+/* ---------- Folha ---------- */
+function folha(meio, ...filhos) {
+  const barra = el("div", { className: "barra" }, meio && el("span", { textContent: meio }), el("button", { type: "button", textContent: "Fechar", onclick: () => $("folha").close() }));
+  $("conteudo").replaceChildren(barra, ...filhos.filter(Boolean));
+  if (!$("folha").open) $("folha").showModal();
+  $("folha").scrollTop = 0;
+}
+$("folha").onclick = e => { if (e.target === $("folha")) $("folha").close(); };
+const grande = (textContent, cor, onclick) => el("button", { type: "button", className: "grande " + cor, textContent, onclick });
+const opcao = (textContent, onclick, classe = "") => el("button", { type: "button", className: "opcao " + classe, textContent, onclick });
+const achar = id => dados.find(c => c.id === id);
+
+/* ---------- WhatsApp ---------- */
+let BASE = "https://15zaodobe.github.io/";
+try { BASE = new URL("./", location.href).href; } catch (_) {}
+if (!BASE.startsWith("http")) BASE = "https://15zaodobe.github.io/";
+const linkDe = c => BASE + "#" + c.id;
+const mensagem = c => {
+  const ps = pessoasDe(c), varios = ps.length > 1;
+  return `Ei, ${juntar(ps.map(p => p.nome))}! 👑
+
+Tem um convite só pra ${varios ? "vocês" : "você"}: *15zão do Be* 🎉
+
+📅 Dia 17/01, domingo
+⏰ Às 19h
+✅ Confirme até 10/01
+
+👇 Toca no link para abrir e dizer ${varios ? "quem vai" : "se você vai"}:
+${linkDe(c)}
+
+📲 Salva meu número aí, porque o lembrete da festa sai por aqui.`;
+};
+const cobranca = c => {
+  const ps = pessoasDe(c).filter(p => p.status === "pendente"), varios = ps.length > 1;
+  const noPrazo = Date.now() < new Date("2027-01-11T00:00-03:00");
+  return `Ei, ${juntar(ps.map(p => p.nome))}! 👀
+
+${varios ? "Vocês vão" : "Vai"} perder esse festão? 🎉
+O *15zão do Be* é dia 17/01, às 19h, e só falta ${varios ? "vocês responderem" : "você responder"}!
+
+👇 É rapidinho, toca aqui e me diz ${varios ? "quem vai" : "se vai"}:
+${linkDe(c)}
+
+${noPrazo ? "⏳ Estou fechando a lista dia 10/01." : "⏳ Estou fechando a lista, me responde hoje?"} O Be vai amar ${varios ? "ver vocês" : "te ver"} lá! 💚`;
+};
+
+// Links curtos do próprio site: waze.html, uber.html e mapa.html levam ao ponto exato.
+const comoChegar = `📍 Av. Capitão-Mor Aguiar, 545, Centro, São Vicente.
+
+🚗 *Ir de Waze:* ${BASE}waze
+🚕 *Ir de Uber:* ${BASE}uber
+🗺️ *Google Maps:* ${BASE}mapa`;
+const lembrete = c => `Ei, ${juntar(pessoasDe(c).filter(p => p.status === "sim").map(p => p.nome))}! 👑\n\n🎉 É ${quando()}: *15zão do Be*, às 19h.\n\n${comoChegar}\n\nAté lá! 💚`;
+
+function botaoZap(c, texto, cor, depois, tipo) {
+  const celular = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && self === top;
+  const txt = encodeURIComponent(({ lembrete, cobranca }[tipo] || mensagem)(c)), tel = c.telefone;
+  // No celular abre o app direto, sem deixar uma aba perdida no navegador.
+  const a = el("a", { href: celular ? `whatsapp://send?${tel ? `phone=${tel}&` : ""}text=${txt}` : `https://wa.me/${tel}?text=${txt}` });
+  a.className = cor ? "grande " + cor : "opcao";
+  if (!celular) { a.target = "_blank"; a.rel = "noopener"; }
+  if (cor) a.innerHTML = ZAP;
+  if (!cor) a.style.textDecoration = "none";
+  a.append(texto);
+  a.onclick = () => {
+    c[{ lembrete: "lembradoEm", cobranca: "cobradoEm" }[tipo] || "enviadoEm"] = new Date().toISOString();
+    pedir("enviado", { id: c.id, tipo });
+    setTimeout(() => { desenhar(); depois(); }, 400);
+  };
+  return a;
+}
+
+/* ---------- Convidar alguém ---------- */
+$("novo").onclick = () => telaNovo();
+function telaNovo() {
+  const nome = el("input", { className: "campo", placeholder: "Nome da pessoa", autocomplete: "off", autocapitalize: "words", maxLength: 80, enterKeyHint: "done" });
+  nome.setAttribute("aria-label", "Nome da pessoa");
+  const b = el("button", { type: "submit", className: "grande verde", textContent: "Criar convite" });
+  const f = el("form", {}, nome, b);
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const [p] = separar(nome.value.replace(/[,;\t]/g, " "));
+    if (!p) { avisar("Escreva o nome da pessoa"); nome.focus(); return; }
+    b.disabled = true; b.textContent = "Criando…";
+    const r = await pedir("importar", { pessoas: [p] });
+    b.disabled = false; b.textContent = "Criar convite";
+    if (!r) return;
+    dados = r.convidados; desenhar();
+    const c = dados.find(x => norm(x.nome) === norm(p.nome));
+    if (r.repetidos) avisar(c.nome + " já estava na lista");
+    telaEnviar([c.id], 0, true);
+  };
+  folha("", el("h2", { textContent: "Quem você vai convidar?" }), f,
+    navigator.contacts && navigator.contacts.select && opcao("Escolher nos meus contatos", contatos));
+  nome.focus();
+}
+
+async function contatos() {
+  let cs;
+  try { cs = await navigator.contacts.select(["name", "tel"], { multiple: true }); } catch (_) { return avisar("O celular não abriu os contatos."); }
+  adicionar(cs.map(c => ({ nome: capricho((c.name && c.name[0] || "").trim()), telefone: fone(c.tel && c.tel[0] || "") })).filter(p => p.nome));
+}
+
+async function adicionar(pessoas, botao) {
+  if (!pessoas.length) return;
+  if (botao) { botao.disabled = true; botao.textContent = "Salvando…"; }
+  const r = await pedir("importar", { pessoas });
+  if (!r) { if (botao) { botao.disabled = false; botao.textContent = "Tentar de novo"; } return; }
+  dados = r.convidados; desenhar();
+  const nomes = new Set(pessoas.map(p => norm(p.nome)));
+  const ids = dados.filter(c => nomes.has(norm(c.nome)) && naoEnviado(c)).map(c => c.id);
+  folha("", el("h2", { textContent: r.novos === 1 ? "1 pessoa entrou na lista" : `${r.novos} pessoas entraram na lista` }),
+    r.repetidos ? el("p", { textContent: r.repetidos === 1 ? "1 já estava lá." : `${r.repetidos} já estavam lá.` }) : null,
+    ids.length && grande("Enviar os convites agora", "verde", () => telaEnviar(ids, 0)),
+    opcao("Enviar depois", () => $("folha").close()));
+}
+
+function telaLista() {
+  const t = el("textarea", { className: "campo", placeholder: "Ana Souza\nPedro Lima" });
+  t.setAttribute("aria-label", "Nomes, um por linha");
+  const b = grande("Adicionar", "verde", () => adicionar(separar(t.value), b));
+  b.disabled = true;
+  t.oninput = () => { const n = separar(t.value).length; b.disabled = !n; b.textContent = n ? `Adicionar ${n} ${n === 1 ? "pessoa" : "pessoas"}` : "Adicionar"; };
+  folha("", el("h2", { textContent: "Cole a lista aqui" }), el("p", { textContent: "Um nome em cada linha. Telefone e pais são opcionais: Ana Souza; 13 99999-0000; pai Carlos; mãe Marta" }), t, b);
+}
+
+const fone = t => { const d = String(t).replace(/\D/g, "").replace(/^0+/, ""); return d.length >= 10 && d.length <= 15 ? d : ""; };
+// "maria da silva" ou "MARIA DA SILVA" viram "Maria da Silva"; nome já escrito certo não muda.
+const capricho = n => n !== n.toLowerCase() && n !== n.toUpperCase() ? n
+  : n.toLowerCase().split(" ").map((p, i) => i && /^(de|da|do|das|dos|e)$/.test(p) ? p : p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
+const PAIS = /^\s*(pai|m[aã]e)(?:\s*:\s*|\s+)(.+)$/i;
+function separar(texto) {
+  const vistos = new Set(), letra = /[a-zà-ÿ]/i;
+  const celulas = cs => {
+    const de = q => (cs.map(x => x.trim().match(PAIS)).find(m => m && norm(m[1]) === q) || [])[2] || "";
+    return { nome: cs.find(x => letra.test(x) && !PAIS.test(x)) || "", telefone: cs.filter(x => !letra.test(x)).map(fone).find(Boolean) || "", pai: de("pai"), mae: de("mae") };
+  };
+  return texto.split(/\r?\n/).flatMap(l => {
+    const cs = l.split(/[;\t]/);
+    if (cs.length > 1) return [celulas(cs)];
+    const vs = l.split(",");
+    if (vs.length > 1) return vs.some(x => PAIS.test(x) || !letra.test(x) && fone(x)) ? [celulas(vs)] : vs.map(nome => ({ nome, telefone: "" }));
+    const m = l.match(/^(.*[a-zà-ÿ][^\d+(]*)([+(]?\d[\d\s().-]{7,})$/i);
+    return [m && fone(m[2]) ? { nome: m[1], telefone: fone(m[2]) } : { nome: l, telefone: "" }];
+  }).map(p => ({ ...p, nome: p.nome.replace(/["*_]/g, "").replace(/^[^a-zà-ÿ]+/i, "").replace(/[\s:–-]+$/, "").replace(/\s+/g, " ").trim().slice(0, 80) }))
+    .map(p => ({ ...p, nome: capricho(p.nome), pai: capricho(p.pai || ""), mae: capricho(p.mae || "") }))
+    .filter(({ nome }) => { const k = norm(nome); if (k.length < 2 || /^(nomes?|convidad[oa]s?|nome completo)$/.test(k) || vistos.has(k)) return false; return vistos.add(k); });
+}
+
+/* ---------- Enviar, um por vez ---------- */
+$("fila").onclick = () => telaEnviar(dados.filter(naoEnviado).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")).map(c => c.id), 0);
+
+function telaEnviar(ids, i, avulso, enviado) {
+  const c = achar(ids[i]);
+  if (!c) return i < ids.length ? telaEnviar(ids, i + 1, avulso) : telaFim();
+  const ultimo = i + 1 >= ids.length, prox = achar(ids[i + 1]);
+  const adiante = () => ultimo ? telaFim() : telaEnviar(ids, i + 1);
+  const conta = ids.length > 1 ? `${i + 1} de ${ids.length}` : "";
+  if (enviado) return folha(conta,
+    el("h2", { textContent: c.nome }), el("p", { className: "certo", textContent: "Marquei como enviado" }),
+    avulso ? grande("Convidar outra pessoa", "verde", telaNovo) : grande(ultimo || !prox ? "Terminar" : `Próximo: ${prox.nome}`, "verde", adiante),
+    botaoZap(c, "Não foi? Mandar de novo", "", () => {}));
+  folha(conta,
+    el("h2", { textContent: c.nome }),
+    el("p", { textContent: c.telefone ? "O WhatsApp abre com a mensagem pronta. É só enviar." : "O WhatsApp abre com a mensagem pronta. Escolha o contato e envie." }),
+    botaoZap(c, "Enviar no WhatsApp", "verde", () => telaEnviar(ids, i, avulso, true)),
+    el("div", { className: "par" }, opcaoFamilia(c, () => telaEnviar(ids, i, avulso)), opcao("Trocar o nome", () => telaNome(c, () => telaEnviar(ids, i, avulso)))),
+    !avulso && opcao("Pular", adiante));
+}
+function telaFim() {
+  const n = dados.filter(naoEnviado).length;
+  folha("", el("h2", { textContent: n ? "Pronto por agora!" : "Todos os convites foram enviados!" }),
+    el("p", { textContent: n ? (n === 1 ? "Ainda falta enviar 1 convite." : `Ainda falta enviar ${n} convites.`) : "Agora é só esperar as respostas aparecerem aqui." }),
+    grande("Ver a lista", "verde", () => $("folha").close()));
+}
+
+/* ---------- Lembrar todo mundo ---------- */
+$("lembrar").onclick = () => lembrarTodos();
+const lembreteLista = () => `🎉 É ${quando()}! *15zão do Be*, às 19h.\n\n${comoChegar}\n\nTe esperamos lá! 💚`;
+
+// Uma mensagem só, pela lista de transmissão do WhatsApp.
+function lembrarTodos() {
+  if (!quando()) return folha("", el("h2", { textContent: "Ainda não é hora" }), el("p", { textContent: "Este botão libera na véspera e no dia da festa. Até lá, vá montando a lista de transmissão no WhatsApp." }),
+    grande("Como montar a lista", "ciano", telaMontar), opcao("Fechar", () => $("folha").close()));
+  const caixa = el("textarea", { className: "campo recado", value: lembreteLista(), readOnly: true, ariaLabel: "Mensagem do lembrete" });
+  folha("", el("h2", { textContent: "Lembrar todo mundo" }), el("p", { textContent: "Copie e cole na sua lista de transmissão." }), caixa,
+    grande("Copiar mensagem", "verde", async () => await copiar(caixa) ? telaColar() : avisar("Segure o dedo no texto e toque em Copiar")),
+    el("div", { className: "par" }, opcao("Como montar a lista", telaMontar), opcao("Mandar um por um", umPorUm)));
+}
+// Dois caminhos: alguns navegadores só aceitam um deles.
+async function copiar(caixa) {
+  caixa.focus({ preventScroll: true }); caixa.select(); caixa.setSelectionRange(0, caixa.value.length);
+  try { if (document.execCommand("copy")) return true; } catch (_) {}
+  try { await navigator.clipboard.writeText(caixa.value); return true; } catch (_) { return false; }
+}
+const passos = (...ts) => el("ol", { className: "passos" }, ...ts.map(textContent => el("li", { textContent })));
+function telaColar() {
+  folha("", el("h2", { textContent: "Mensagem copiada!" }),
+    passos("Abra o WhatsApp", "Entre na sua lista da festa", "Segure o dedo onde escreve e toque em Colar", "Envie"),
+    grande("Já mandei", "verde", () => { $("folha").close(); avisar("Boa! Lembrete enviado"); }), opcao("Copiar de novo", lembrarTodos));
+}
+function telaMontar() {
+  const iphone = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  folha("", el("h2", { textContent: "Montar a lista de transmissão" }),
+    passos("Abra o WhatsApp, na tela das conversas", iphone ? "Procure por Listas de transmissão e toque em Nova lista" : "Toque nos três pontinhos, depois em Listas de transmissão e crie uma nova", "Marque quem vai à festa (cabem até 256)", "Toque em Criar"),
+    el("p", { textContent: "Só recebe quem tem o seu número salvo. Para os outros, use Mandar um por um." }),
+    grande("Ver quem vai", "verde", () => { filtro = "sim"; desenhar(); $("folha").close(); }), opcao("Voltar", lembrarTodos));
+}
+function umPorUm() {
+  const ids = paraLembrar().map(c => c.id);
+  if (!ids.length) return folha("", el("h2", { textContent: "Ninguém para lembrar" }), el("p", { textContent: "Quem confirmou já recebeu o lembrete." }), grande("Ver a lista", "ciano", () => $("folha").close()));
+  telaAviso("lembrete", ids, 0);
+}
+/* ---------- Um por um: lembrete ou cobrança ---------- */
+const AVISOS = {
+  lembrete: { titulo: c => `Lembrar ${c.nome}`, texto: () => `A mensagem já diz que a festa é ${quando()} e leva os links do Waze e do Uber.`, feito: "Marquei como lembrado", fim: "Lembretes prontos!", fecho: "Agora é só curtir a festa." },
+  cobranca: { titulo: c => `Cobrar ${c.nome}`, texto: () => "Vai uma mensagem simpática, com o link do convite.", feito: "Marquei como cobrado", fim: "Todo mundo cobrado!", fecho: "Se alguém não responder, o botão volta em 3 dias." }
+};
+$("cobrar").onclick = () => telaAviso("cobranca", paraCobrar().map(c => c.id), 0);
+function telaAviso(tipo, ids, i, enviado) {
+  const c = achar(ids[i]), v = AVISOS[tipo];
+  if (i >= ids.length) return folha("", el("h2", { textContent: v.fim }), el("p", { textContent: v.fecho }), grande("Ver a lista", "ciano", () => $("folha").close()));
+  if (!c) return telaAviso(tipo, ids, i + 1);
+  const prox = achar(ids[i + 1]), adiante = () => telaAviso(tipo, ids, i + 1), conta = ids.length > 1 ? `${i + 1} de ${ids.length}` : "";
+  if (enviado) return folha(conta, el("h2", { textContent: c.nome }), el("p", { className: "certo", textContent: v.feito }),
+    grande(prox ? `Próximo: ${prox.nome}` : "Terminar", "verde", adiante), botaoZap(c, "Não foi? Mandar de novo", "", () => {}, tipo));
+  folha(conta, el("h2", { textContent: v.titulo(c) }), el("p", { textContent: v.texto() }),
+    botaoZap(c, "Enviar no WhatsApp", "verde", () => telaAviso(tipo, ids, i, true), tipo), opcao("Pular", adiante));
+}
+
+/* ---------- Uma pessoa ---------- */
+function telaPessoa(id) {
+  const c = achar(id);
+  if (!c) return $("folha").close();
+  const ps = pessoasDe(c), um = ps.length === 1;
+  const marcar = (p, status, rotulo, cor) => {
+    const b = opcao(rotulo, () => {
+      c[p.campo] = p.status === status ? "pendente" : status;
+      pedir("status", { id, quem: p.quem, status: c[p.campo] }).then(r => { if (!r) pedir("listar", {}, true); });
+      desenhar();
+      const y = $("folha").scrollTop; telaPessoa(id); $("folha").scrollTop = y;
+    }, cor);
+    b.setAttribute("aria-pressed", p.status === status);
+    b.setAttribute("aria-label", `${p.nome}: ${rotulo}`);
+    return b;
+  };
+  const texto = ps.every(p => p.status === "pendente") ? (c.enviadoEm ? "Recebeu o convite e ainda não respondeu" : "Ainda não recebeu o convite")
+    : um ? (c.status === "sim" ? "Confirmou que vai" : "Avisou que não vai") : "Veja abaixo quem vai";
+  folha("", el("h2", { textContent: c.nome }), el("p", { textContent: texto }),
+    botaoZap(c, c.enviadoEm ? "Mandar de novo" : "Enviar no WhatsApp", "verde", () => telaPessoa(id)),
+    um && el("h3", { textContent: "Falou com você? Marque aqui" }),
+    ...ps.flatMap(p => [!um && el("h3", { className: "pessoa", textContent: p.nome + { eu: "", pai: " (pai)", mae: " (mãe)" }[p.quem] }),
+      el("div", { className: "par" }, marcar(p, "sim", "Vai", "verde"), marcar(p, "nao", "Não vai", "rosa"))]),
+    el("div", { className: "par", style: "margin-top:.7rem" }, opcaoFamilia(c, () => telaPessoa(id)), opcao("Trocar o nome", () => telaNome(c, () => telaPessoa(id)))),
+    opcao("Tirar da lista", () => telaTirar(c), "perigo"));
+}
+
+const opcaoFamilia = (c, voltar) => opcao(c.pai || c.mae ? "Mudar pai e mãe" : "Pôr pai e mãe", () => telaFamilia(c, voltar));
+function telaFamilia(c, voltar) {
+  const campo = (rotulo, value) => el("input", { className: "campo", value: value || "", placeholder: rotulo, ariaLabel: rotulo, autocomplete: "off", autocapitalize: "words", maxLength: 80 });
+  const pai = campo("Nome do pai", c.pai), mae = campo("Nome da mãe", c.mae);
+  const b = el("button", { type: "submit", className: "grande verde", textContent: "Salvar" });
+  const f = el("form", {}, pai, mae, b);
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const nomes = { pai: capricho(pai.value.trim()), mae: capricho(mae.value.trim()) };
+    b.disabled = true; b.textContent = "Salvando…";
+    const r = await pedir("familia", { id: c.id, ...nomes });
+    if (!r) { b.disabled = false; b.textContent = "Salvar"; return; }
+    dados = r.convidados; desenhar();
+    const repetido = dados.find(x => x.id !== c.id && [nomes.pai, nomes.mae].some(n => n && norm(n) === norm(x.nome)));
+    if (repetido) avisar(repetido.nome + " também está na lista sozinho e conta duas vezes");
+    voltar();
+  };
+  folha("", el("h2", { textContent: `Quem são os pais de ${c.nome}?` }), el("p", { textContent: "Eles entram no mesmo convite e contam como convidados. Pode pôr só um." }), f, opcao("Voltar", voltar));
+  pai.focus();
+}
+
+function telaNome(c, voltar) {
+  const nome = el("input", { className: "campo", value: c.nome, autocapitalize: "words", maxLength: 80 });
+  nome.setAttribute("aria-label", "Nome");
+  const b = el("button", { type: "submit", className: "grande verde", textContent: "Salvar" });
+  const f = el("form", {}, nome, b);
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const novo = capricho(nome.value.trim());
+    if (novo.length < 2) return avisar("Escreva o nome da pessoa");
+    b.disabled = true; b.textContent = "Salvando…";
+    const r = await pedir("editar", { id: c.id, nome: novo, telefone: c.telefone });
+    if (r) { dados = r.convidados; desenhar(); const x = achar(c.id); if (x) Object.assign(c, x); voltar(); }
+    else { b.disabled = false; b.textContent = "Salvar"; }
+  };
+  folha("", el("h2", { textContent: "Como o nome aparece no convite?" }), f, opcao("Voltar", voltar));
+}
+
+function telaTirar(c) {
+  const b = grande("Sim, tirar da lista", "rosa", async () => {
+    b.disabled = true; b.textContent = "Tirando…";
+    const r = await pedir("remover", { id: c.id });
+    if (!r) { b.disabled = false; b.textContent = "Tentar de novo"; return; }
+    dados = r.convidados; desenhar(); $("folha").close(); avisar(c.nome + " saiu da lista");
+  });
+  folha("", el("h2", { textContent: `Tirar ${c.nome} da lista?` }), el("p", { textContent: "O link do convite para de funcionar." }), grande("Não, deixar na lista", "ciano", () => telaPessoa(c.id)), b);
+}
+
+/* ---------- Mais opções ---------- */
+$("mais").onclick = () => folha("", el("h2", { textContent: "Mais opções" }),
+  opcao("Colar uma lista de nomes", telaLista), opcao("Lembrar todo mundo", () => lembrarTodos()), opcao("Baixar a lista em planilha", baixar), opcao("Sair do painel", () => sair()));
+
+function baixar() {
+  const rot = { sim: "Vai", nao: "Não vai", pendente: "Sem resposta" };
+  const cel = v => '"' + String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
+  const quem = { eu: "Convidado", pai: "Pai", mae: "Mãe" };
+  const linhas = [["Nome", "Quem é", "Convite de", "Resposta", "WhatsApp", "Respondeu em", "Link do convite"],
+    ...dados.flatMap(c => pessoasDe(c).map(p => [p.nome, quem[p.quem], c.nome, rot[p.status], c.telefone, c.respondeuEm ? new Date(c.respondeuEm).toLocaleString("pt-BR") : "", linkDe(c)]))];
+  const a = el("a", { href: URL.createObjectURL(new Blob(["\ufeff" + linhas.map(l => l.map(cel).join(";")).join("\r\n")], { type: "text/csv" })), download: "convidados-15zao-do-be.csv" });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+// Respostas novas chegam sozinhas: a cada 30 s e sempre que ela volta para a tela.
+const atualizar = () => { if (token && !$("painel").hidden && !document.hidden && !ocupado && !$("folha").open) pedir("listar", {}, true); };
+setInterval(atualizar, 30000);
+document.addEventListener("visibilitychange", atualizar);
+$("folha").addEventListener("close", atualizar);
+
+try { token = localStorage.getItem(CHAVE); } catch (_) {}
+if (token) abrir().then(ok => { if (!ok && token) falha(ERROS.rede); });
