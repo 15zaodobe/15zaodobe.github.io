@@ -171,8 +171,8 @@ async function buscar() {
   if (!r.ok) return estado("Seu convite não carregou", "Confira a internet e tente de novo.", true);
   pessoas = r.pessoas;
   const nomes = juntar(pessoas.map(p => p.nome)), varios = pessoas.length > 1;
-  // Quatro ou mais: "Ana e família" cabe na capa; os nomes aparecem em "Só alguns".
-  const chamado = pessoas.length > 3 ? pessoas[0].nome + " e família" : nomes;
+  // Três ou mais: "Ana e família" cabe na capa; os nomes aparecem em "Só alguns".
+  const chamado = pessoas.length > 2 ? pessoas[0].nome + " e família" : nomes;
   $("oi").textContent = `Ei, ${chamado}!`;
   $("quem").textContent = chamado + ",";
   if (varios) {
