@@ -61,8 +61,10 @@ API.chamar("estado").then(r => {
 });
 
 /* ---------- Tela principal ---------- */
-// Um convite pode ter até três pessoas: o convidado, o pai e a mãe. O placar conta pessoas.
-const pessoasDe = c => [["eu", "nome", "status"], ["pai", "pai", "paiStatus"], ["mae", "mae", "maeStatus"]].filter(p => c[p[1]]).map(([quem, n, campo]) => ({ quem, nome: c[n], campo, status: c[campo] || "pendente" }));
+// Um convite pode ter até nove pessoas: o convidado e oito que vão junto. O placar conta pessoas.
+const JUNTO = ["pai", "mae", "p3", "p4", "p5", "p6", "p7", "p8"]; // nomes das colunas na planilha
+const chamar = ps => ps.length > 3 ? ps[0].nome + " e família" : juntar(ps.map(p => p.nome));
+const pessoasDe = c => [["eu", "nome", "status"], ...JUNTO.map(q => [q, q, q + "Status"])].filter(p => c[p[1]]).map(([quem, n, campo]) => ({ quem, nome: c[n], campo, status: c[campo] || "pendente" }));
 const tem = (c, status) => pessoasDe(c).some(p => p.status === status);
 const contar = status => dados.reduce((n, c) => n + pessoasDe(c).filter(p => !status || p.status === status).length, 0);
 const juntar = ns => ns.join(", ").replace(/, ([^,]*)$/, " e $1");
@@ -84,7 +86,7 @@ const selo = c => {
   if (ps.every(p => p.status === "pendente")) return c.enviadoEm ? ["Sem resposta", "amarelo"] : ["Não enviado", ""];
   if (ps.length === 1) return vao ? ["Vai", "verde"] : ["Não vai", "rosa"];
   if (!vao) return tem(c, "pendente") ? ["Falta alguém", "amarelo"] : ["Não vão", "rosa"];
-  return vao === ps.length ? [ps.length === 2 ? "Vão os 2" : "Vão os 3", "verde"] : [vao === 1 ? "Vai 1" : `Vão ${vao}`, "verde"];
+  return vao === ps.length ? [`Vão os ${vao}`, "verde"] : [vao === 1 ? "Vai 1" : `Vão ${vao}`, "verde"];
 };
 
 function desenhar() {
@@ -148,7 +150,7 @@ if (!BASE.startsWith("http")) BASE = "https://15zaodobe.github.io/";
 const linkDe = c => BASE + "#" + c.id;
 const mensagem = c => {
   const ps = pessoasDe(c), varios = ps.length > 1;
-  return `Ei, ${juntar(ps.map(p => p.nome))}! 👑
+  return `Ei, ${chamar(ps)}! 👑
 
 Tem um convite só pra ${varios ? "vocês" : "você"}: *15zão do Be* 🎉
 
@@ -164,7 +166,7 @@ ${linkDe(c)}
 const cobranca = c => {
   const ps = pessoasDe(c).filter(p => p.status === "pendente"), varios = ps.length > 1;
   const noPrazo = Date.now() < new Date("2027-01-11T00:00-03:00");
-  return `Ei, ${juntar(ps.map(p => p.nome))}! 👀
+  return `Ei, ${chamar(ps)}! 👀
 
 ${varios ? "Vocês vão" : "Vai"} perder esse festão? 🎉
 O *15zão do Be* é dia 17/01, às 19h, e só falta ${varios ? "vocês responderem" : "você responder"}!
@@ -181,7 +183,7 @@ const comoChegar = `📍 Av. Capitão-Mor Aguiar, 545, Centro, São Vicente.
 🚗 *Ir de Waze:* ${BASE}waze
 🚕 *Ir de Uber:* ${BASE}uber
 🗺️ *Google Maps:* ${BASE}mapa`;
-const lembrete = c => `Ei, ${juntar(pessoasDe(c).filter(p => p.status === "sim").map(p => p.nome))}! 👑\n\n🎉 É ${quando()}: *15zão do Be*, às 19h.\n\n${comoChegar}\n\nAté lá! 💚`;
+const lembrete = c => `Ei, ${chamar(pessoasDe(c).filter(p => p.status === "sim"))}! 👑\n\n🎉 É ${quando()}: *15zão do Be*, às 19h.\n\n${comoChegar}\n\nAté lá! 💚`;
 
 function botaoZap(c, texto, cor, depois, tipo) {
   const celular = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && self === top;
@@ -320,29 +322,30 @@ function telaLista() {
   const b = grande("Adicionar", "verde", () => adicionar(separar(t.value), b));
   b.disabled = true;
   t.oninput = () => { const n = separar(t.value).length; b.disabled = !n; b.textContent = n ? `Adicionar ${n} ${n === 1 ? "pessoa" : "pessoas"}` : "Adicionar"; };
-  folha("", el("h2", { textContent: "Cole a lista aqui" }), el("p", { textContent: "Um nome em cada linha. Telefone e pais são opcionais: Ana Souza; 13 99999-0000; pai Carlos; mãe Marta" }), t, b);
+  folha("", el("h2", { textContent: "Cole a lista aqui" }), el("p", { textContent: "Um nome em cada linha. Telefone e quem vai junto são opcionais: Ana Souza; 13 99999-0000; com Carlos; com Marta" }), t, b);
 }
 
 const fone = t => { const d = String(t).replace(/\D/g, "").replace(/^0+/, ""); return d.length >= 10 && d.length <= 15 ? d : ""; };
 // "maria da silva" ou "MARIA DA SILVA" viram "Maria da Silva"; nome já escrito certo não muda.
 const capricho = n => n !== n.toLowerCase() && n !== n.toUpperCase() ? n
   : n.toLowerCase().split(" ").map((p, i) => i && /^(de|da|do|das|dos|e)$/.test(p) ? p : p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
-const PAIS = /^\s*(pai|m[aã]e)(?:\s*:\s*|\s+)(.+)$/i;
+// "com Marta", "namorada Bia", "pai: Carlos"
+const PREFIXO = /^\s*(?:com|pai|m[aã]e|namorad[oa]|noiv[oa]|marido|espos[oa]|mulher|companheir[oa]|parceir[oa]|filh[oa]|irm[aã]o?|av[oóô])(?:\s*:\s*|\s+)(.+)$/i;
 function separar(texto) {
   const vistos = new Set(), letra = /[a-zà-ÿ]/i;
   const celulas = cs => {
-    const de = q => (cs.map(x => x.trim().match(PAIS)).find(m => m && norm(m[1]) === q) || [])[2] || "";
-    return { nome: cs.find(x => letra.test(x) && !PAIS.test(x)) || "", telefone: cs.filter(x => !letra.test(x)).map(fone).find(Boolean) || "", pai: de("pai"), mae: de("mae") };
+    const junto = cs.map(x => x.trim().match(PREFIXO)).filter(Boolean).map(m => m[1]);
+    return { nome: cs.find(x => letra.test(x) && !PREFIXO.test(x)) || "", telefone: cs.filter(x => !letra.test(x)).map(fone).find(Boolean) || "", junto: junto.slice(0, JUNTO.length) };
   };
   return texto.split(/\r?\n/).flatMap(l => {
     const cs = l.split(/[;\t]/);
     if (cs.length > 1) return [celulas(cs)];
     const vs = l.split(",");
-    if (vs.length > 1) return vs.some(x => PAIS.test(x) || !letra.test(x) && fone(x)) ? [celulas(vs)] : vs.map(nome => ({ nome, telefone: "" }));
+    if (vs.length > 1) return vs.some(x => PREFIXO.test(x) || !letra.test(x) && fone(x)) ? [celulas(vs)] : vs.map(nome => ({ nome, telefone: "" }));
     const m = l.match(/^(.*[a-zà-ÿ][^\d+(]*)([+(]?\d[\d\s().-]{7,})$/i);
     return [m && fone(m[2]) ? { nome: m[1], telefone: fone(m[2]) } : { nome: l, telefone: "" }];
   }).map(p => ({ ...p, nome: p.nome.replace(/["*_]/g, "").replace(/^[^a-zà-ÿ]+/i, "").replace(/[\s:–-]+$/, "").replace(/\s+/g, " ").trim().slice(0, 80) }))
-    .map(p => ({ ...p, nome: capricho(p.nome), pai: capricho(p.pai || ""), mae: capricho(p.mae || "") }))
+    .map(p => ({ ...p, nome: capricho(p.nome), junto: (p.junto || []).map(capricho) }))
     .filter(({ nome }) => { const k = norm(nome); if (k.length < 2 || /^(nomes?|convidad[oa]s?|nome completo)$/.test(k) || vistos.has(k)) return false; return vistos.add(k); });
 }
 
@@ -458,31 +461,36 @@ function telaPessoa(id) {
       ? [botaoZap(c, "Cobrar resposta", "verde", () => telaPessoa(id), "cobranca"), botaoZap(c, "Mandar o convite de novo", "", () => telaPessoa(id))]
       : [botaoZap(c, c.enviadoEm ? "Mandar de novo" : "Enviar no WhatsApp", "verde", () => telaPessoa(id))]),
     um && el("h3", { textContent: "Falou com você? Marque aqui" }),
-    ...ps.flatMap(p => [!um && el("h3", { className: "pessoa", textContent: p.nome + { eu: "", pai: " (pai)", mae: " (mãe)" }[p.quem] }),
+    ...ps.flatMap(p => [!um && el("h3", { className: "pessoa", textContent: p.nome }),
       el("div", { className: "par" }, marcar(p, "sim", "Vai", "verde"), marcar(p, "nao", "Não vai", "rosa"))]),
     el("div", { className: "par", style: "margin-top:.7rem" }, opcaoFamilia(c, () => telaPessoa(id)), opcao("Trocar o nome", () => telaNome(c, () => telaPessoa(id)))),
     opcao("Tirar da lista", () => telaTirar(c), "perigo"));
 }
 
-const opcaoFamilia = (c, voltar) => opcao(c.pai || c.mae ? "Mudar pai e mãe" : "Pôr pai e mãe", () => telaFamilia(c, voltar));
+const opcaoFamilia = (c, voltar) => opcao(pessoasDe(c).length > 1 ? "Mudar quem vai junto" : "Quem vai junto?", () => telaFamilia(c, voltar));
 function telaFamilia(c, voltar) {
   const campo = (rotulo, value) => el("input", { className: "campo", value: value || "", placeholder: rotulo, ariaLabel: rotulo, autocomplete: "off", autocapitalize: "words", maxLength: 80 });
-  const pai = campo("Nome do pai", c.pai), mae = campo("Nome da mãe", c.mae);
+  // Cada campo tem seu lugar fixo: corrigir um nome não mexe na resposta de ninguém.
+  const campos = [], caixa = el("div", { style: "display:grid;gap:.6rem" });
+  const mais = opcao("Adicionar mais uma pessoa", () => { abrirCampo().focus(); });
+  const abrirCampo = () => { const x = campo("Nome da pessoa", c[JUNTO[campos.length]]); campos.push(x); caixa.append(x); mais.hidden = campos.length >= JUNTO.length; return x; };
+  const ultimo = JUNTO.reduce((n, q, i) => c[q] ? i + 1 : n, 0);
+  do abrirCampo(); while (campos.length < ultimo);
   const b = el("button", { type: "submit", className: "grande verde", textContent: "Salvar" });
-  const f = el("form", {}, pai, mae, b);
+  const f = el("form", {}, caixa, mais, b);
   f.onsubmit = async e => {
     e.preventDefault();
-    const nomes = { pai: capricho(pai.value.trim()), mae: capricho(mae.value.trim()) };
+    const junto = campos.map(x => capricho(x.value.trim()));
     b.disabled = true; b.textContent = "Salvando…";
-    const r = await pedir("familia", { id: c.id, ...nomes });
+    const r = await pedir("familia", { id: c.id, junto });
     if (!r) { b.disabled = false; b.textContent = "Salvar"; return; }
     dados = r.convidados; desenhar();
-    const repetido = dados.find(x => x.id !== c.id && [nomes.pai, nomes.mae].some(n => n && norm(n) === norm(x.nome)));
+    const repetido = dados.find(x => x.id !== c.id && junto.some(n => n && norm(n) === norm(x.nome)));
     if (repetido) avisar(repetido.nome + " também está na lista sozinho e conta duas vezes");
     voltar();
   };
-  folha("", el("h2", { textContent: `Quem são os pais de ${c.nome}?` }), el("p", { textContent: "Eles entram no mesmo convite e contam como convidados. Pode pôr só um." }), f, opcao("Voltar", voltar));
-  pai.focus();
+  folha("", el("h2", { textContent: `Quem vai junto com ${c.nome}?` }), el("p", { textContent: "Namorada, marido, a família, quem for. Todos entram no mesmo convite e contam como convidados." }), f, opcao("Voltar", voltar));
+  if (!ultimo) campos[0].focus();
 }
 
 function telaNome(c, voltar) {
@@ -519,9 +527,9 @@ $("mais").onclick = () => folha("", el("h2", { textContent: "Mais opções" }),
 function baixar() {
   const rot = { sim: "Vai", nao: "Não vai", pendente: "Sem resposta" };
   const cel = v => '"' + String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
-  const quem = { eu: "Convidado", pai: "Pai", mae: "Mãe" };
+  const quem = { eu: "Convidado" };
   const linhas = [["Nome", "Quem é", "Convite de", "Resposta", "WhatsApp", "Respondeu em", "Link do convite"],
-    ...dados.flatMap(c => pessoasDe(c).map(p => [p.nome, quem[p.quem], c.nome, rot[p.status], c.telefone, c.respondeuEm ? new Date(c.respondeuEm).toLocaleString("pt-BR") : "", linkDe(c)]))];
+    ...dados.flatMap(c => pessoasDe(c).map(p => [p.nome, quem[p.quem] || "Vai junto", c.nome, rot[p.status], c.telefone, c.respondeuEm ? new Date(c.respondeuEm).toLocaleString("pt-BR") : "", linkDe(c)]))];
   const a = el("a", { href: URL.createObjectURL(new Blob(["\ufeff" + linhas.map(l => l.map(cel).join(";")).join("\r\n")], { type: "text/csv" })), download: "convidados-15zao-do-be.csv" });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }

@@ -44,9 +44,10 @@
     }
     return memoria;
   }
-  const CAMPOS = { eu: ["nome", "status"], pai: ["pai", "paiStatus"], mae: ["mae", "maeStatus"] };
+  const JUNTO = ["pai", "mae", "p3", "p4", "p5", "p6", "p7", "p8"];
+  const CAMPOS = Object.fromEntries([["eu", ["nome", "status"]], ...JUNTO.map(q => [q, [q, q + "Status"]])]);
   const pessoas = c => Object.entries(CAMPOS).filter(([, [n]]) => c[n]).map(([quem, [n, s]]) => ({ quem, nome: c[n], status: c[s] }));
-  const familia = (c, pai, mae) => { for (const [k, v] of [["pai", pai], ["mae", mae]]) { c[k] = (v || "").trim(); c[k + "Status"] = c[k] ? c[k + "Status"] || "pendente" : ""; } };
+  const familia = (c, nomes) => JUNTO.forEach((q, i) => { c[q] = (nomes[i] || "").trim(); c[q + "Status"] = c[q] ? c[q + "Status"] || "pendente" : ""; });
   function gravar(l) { memoria = l; try { localStorage.setItem(CHAVE, JSON.stringify(l)); } catch (e) {} }
 
   async function falso(acao, d) {
@@ -67,14 +68,14 @@
         let novos = 0, repetidos = 0;
         d.pessoas.forEach(p => {
           const x = l.find(y => norm(y.nome) === norm(p.nome));
-          if (x) { x.telefone = fone(p.telefone) || x.telefone; familia(x, p.pai || x.pai, p.mae || x.mae); repetidos++; return; }
+          if (x) { x.telefone = fone(p.telefone) || x.telefone; if ((p.junto || []).some(Boolean)) familia(x, p.junto); repetidos++; return; }
           l.push({ id: id(), nome: p.nome, telefone: fone(p.telefone), status: "pendente", enviadoEm: "", respondeuEm: "" });
-          familia(l[l.length - 1], p.pai, p.mae);
+          familia(l[l.length - 1], p.junto || []);
           novos++;
         });
         return fim({ novos, repetidos });
       }
-      case "familia": familia(c, d.pai, d.mae); break;
+      case "familia": familia(c, d.junto); break;
       case "status": c[CAMPOS[d.quem || "eu"][1]] = d.status; c.respondeuEm = d.status === "pendente" ? "" : agora; break;
       case "enviado": c[{ lembrete: "lembradoEm", cobranca: "cobradoEm" }[d.tipo] || "enviadoEm"] = agora; break;
       case "editar": c.nome = d.nome; c.telefone = fone(d.telefone); break;
