@@ -415,7 +415,15 @@ const AVISOS = {
   lembrete: { titulo: c => `Lembrar ${c.nome}`, texto: () => `A mensagem já diz que a festa é ${quando()} e leva os links do Waze e do Uber.`, feito: "Marquei como lembrado", fim: "Lembretes prontos!", fecho: "Agora é só curtir a festa." },
   cobranca: { titulo: c => `Cobrar ${c.nome}`, texto: () => "Vai uma mensagem simpática, com o link do convite.", feito: "Marquei como cobrado", fim: "Todo mundo cobrado!", fecho: "Se alguém não responder, o botão volta em 3 dias." }
 };
-$("cobrar").onclick = () => telaAviso("cobranca", paraCobrar().map(c => c.id), 0);
+$("cobrar").onclick = () => telaCobrar();
+function telaCobrar() {
+  const ids = paraCobrar().map(c => c.id);
+  if (ids.length) return telaAviso("cobranca", ids, 0);
+  const esperando = dados.filter(c => c.enviadoEm && tem(c, "pendente")).length;
+  folha("", el("h2", { textContent: "Ninguém para cobrar agora" }),
+    el("p", { textContent: esperando ? "Quem não respondeu entra aqui 3 dias depois do convite ou da última cobrança. Para cobrar antes, toque no nome da pessoa." : "Todo mundo que recebeu o convite já respondeu." }),
+    grande("Entendi", "ciano", () => $("folha").close()));
+}
 function telaAviso(tipo, ids, i, enviado) {
   const c = achar(ids[i]), v = AVISOS[tipo];
   if (i >= ids.length) return folha("", el("h2", { textContent: v.fim }), el("p", { textContent: v.fecho }), grande("Ver a lista", "ciano", () => $("folha").close()));
@@ -446,7 +454,9 @@ function telaPessoa(id) {
   const texto = ps.every(p => p.status === "pendente") ? (c.enviadoEm ? "Recebeu o convite e ainda não respondeu" : "Ainda não recebeu o convite")
     : um ? (c.status === "sim" ? "Confirmou que vai" : "Avisou que não vai") : "Veja abaixo quem vai";
   folha("", el("h2", { textContent: c.nome }), el("p", { textContent: texto }),
-    botaoZap(c, c.enviadoEm ? "Mandar de novo" : "Enviar no WhatsApp", "verde", () => telaPessoa(id)),
+    ...(c.enviadoEm && tem(c, "pendente")
+      ? [botaoZap(c, "Cobrar resposta", "verde", () => telaPessoa(id), "cobranca"), botaoZap(c, "Mandar o convite de novo", "", () => telaPessoa(id))]
+      : [botaoZap(c, c.enviadoEm ? "Mandar de novo" : "Enviar no WhatsApp", "verde", () => telaPessoa(id))]),
     um && el("h3", { textContent: "Falou com você? Marque aqui" }),
     ...ps.flatMap(p => [!um && el("h3", { className: "pessoa", textContent: p.nome + { eu: "", pai: " (pai)", mae: " (mãe)" }[p.quem] }),
       el("div", { className: "par" }, marcar(p, "sim", "Vai", "verde"), marcar(p, "nao", "Não vai", "rosa"))]),
@@ -504,7 +514,7 @@ function telaTirar(c) {
 
 /* ---------- Mais opções ---------- */
 $("mais").onclick = () => folha("", el("h2", { textContent: "Mais opções" }),
-  opcao("Colar uma lista de nomes", telaLista), opcao("Lembrar todo mundo", () => lembrarTodos()), opcao("Baixar a lista em planilha", baixar), opcao("Sair do painel", () => sair()));
+  opcao("Colar uma lista de nomes", telaLista), opcao("Cobrar quem não respondeu", telaCobrar), opcao("Lembrar todo mundo", () => lembrarTodos()), opcao("Baixar a lista em planilha", baixar), opcao("Sair do painel", () => sair()));
 
 function baixar() {
   const rot = { sim: "Vai", nao: "Não vai", pendente: "Sem resposta" };
