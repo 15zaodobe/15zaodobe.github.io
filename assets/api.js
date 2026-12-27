@@ -47,7 +47,8 @@
   const JUNTO = ["pai", "mae", "p3", "p4", "p5", "p6", "p7", "p8"];
   const CAMPOS = Object.fromEntries([["eu", ["nome", "status"]], ...JUNTO.map(q => [q, [q, q + "Status"]])]);
   const pessoas = c => Object.entries(CAMPOS).filter(([, [n]]) => c[n]).map(([quem, [n, s]]) => ({ quem, nome: c[n], status: c[s] }));
-  const familia = (c, nomes) => JUNTO.forEach((q, i) => { c[q] = (nomes[i] || "").trim(); c[q + "Status"] = c[q] ? c[q + "Status"] || "pendente" : ""; });
+  const marca = (c, q, sim) => { const m = (c.naoPagam || "").split(",").filter(x => x && x !== q); if (sim) m.push(q); c.naoPagam = m.join(","); };
+  const familia = (c, nomes) => JUNTO.forEach((q, i) => { c[q] = (nomes[i] || "").trim(); c[q + "Status"] = c[q] ? c[q + "Status"] || "pendente" : ""; if (!c[q]) marca(c, q, false); });
   function gravar(l) { memoria = l; try { localStorage.setItem(CHAVE, JSON.stringify(l)); } catch (e) {} }
 
   async function falso(acao, d) {
@@ -76,6 +77,7 @@
         return fim({ novos, repetidos });
       }
       case "familia": familia(c, d.junto); break;
+      case "naoPaga": marca(c, d.quem, d.valor); break;
       case "status": c[CAMPOS[d.quem || "eu"][1]] = d.status; c.respondeuEm = d.status === "pendente" ? "" : agora; break;
       case "enviado": c[{ lembrete: "lembradoEm", cobranca: "cobradoEm" }[d.tipo] || "enviadoEm"] = agora; break;
       case "editar": c.nome = d.nome; c.telefone = fone(d.telefone); break;
