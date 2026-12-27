@@ -65,7 +65,7 @@ API.chamar("estado").then(r => {
 const JUNTO = ["pai", "mae", "p3", "p4", "p5", "p6", "p7", "p8"]; // nomes das colunas na planilha
 const chamar = ps => ps.length > 2 ? ps[0].nome + " e família" : juntar(ps.map(p => p.nome));
 const pessoasDe = c => [["eu", "nome", "status"], ...JUNTO.map(q => [q, q, q + "Status"])].filter(p => c[p[1]]).map(([quem, n, campo]) => ({ quem, nome: c[n], campo, status: c[campo] || "pendente", gratis: (c.naoPagam || "").split(",").includes(quem) }));
-const bate = (p, f) => f === "gratis" ? p.gratis : p.status === f;
+const bate = (p, f) => f === "gratis" || f === "paga" ? p.gratis === (f === "gratis") && p.status !== "nao" : p.status === f;
 const tem = (c, f) => pessoasDe(c).some(p => bate(p, f));
 const contar = status => dados.reduce((n, c) => n + pessoasDe(c).filter(p => !status || bate(p, status)).length, 0);
 const juntar = ns => ns.join(", ").replace(/, ([^,]*)$/, " e $1");
@@ -97,12 +97,15 @@ function desenhar() {
     b.setAttribute("aria-pressed", filtro === k);
     return b;
   }));
-  // Conta para o buffet: só aparece quando alguém foi marcado como não pagante.
-  const vao = dados.flatMap(pessoasDe).filter(p => p.status === "sim"), livres = vao.filter(p => p.gratis).length, pagam = vao.length - livres;
-  if (filtro === "gratis" && !contar("gratis")) filtro = "todos";
-  $("gratis").hidden = !contar("gratis");
-  $("gratis").textContent = `Dos que vão: ${pagam} ${pagam === 1 ? "paga" : "pagam"}, ${livres} não`;
-  $("gratis").setAttribute("aria-pressed", filtro === "gratis");
+  // Conta para o buffet: todos da lista, menos quem avisou que não vai.
+  $("buffet").hidden = !dados.length;
+  $("buffet").replaceChildren(...[["paga", "Pagantes", "ciano"], ["gratis", "Não pagantes", "branco"]].map(([k, rotulo, cor]) => {
+    const certos = dados.flatMap(pessoasDe).filter(p => bate(p, k) && p.status === "sim").length;
+    const b = el("button", { type: "button", className: cor, onclick: () => { filtro = filtro === k ? "todos" : k; desenhar(); } },
+      el("strong", { textContent: contar(k) }), el("span", {}, rotulo, el("small", { textContent: certos === 1 ? "1 confirmou" : `${certos} confirmaram` })));
+    b.setAttribute("aria-pressed", filtro === k);
+    return b;
+  }));
   const lembrar = !quando() ? 0 : dados.filter(c => tem(c, "sim")).length;
   $("lembrar").hidden = !lembrar;
   $("lembrar").textContent = "Lembrar todo mundo";
@@ -117,7 +120,7 @@ function desenhar() {
   const q = $("busca").hidden ? "" : norm($("busca").value);
   const grupo = dados.filter(c => filtro === "todos" || tem(c, filtro));
   const itens = grupo.filter(c => pessoasDe(c).some(p => norm(p.nome).includes(q))).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
-  $("titulo").textContent = `${filtro === "todos" ? "Convidados" : filtro === "gratis" ? "Não pagantes" : GRUPOS[filtro][2]} (${contar(filtro === "todos" ? "" : filtro)})`;
+  $("titulo").textContent = `${filtro === "todos" ? "Convidados" : filtro === "gratis" ? "Não pagantes" : filtro === "paga" ? "Pagantes" : GRUPOS[filtro][2]} (${contar(filtro === "todos" ? "" : filtro)})`;
   $("todos").hidden = filtro === "todos";
   $("lista").replaceChildren(...itens.map(c => {
     const [t, cor] = selo(c);
@@ -129,15 +132,14 @@ function desenhar() {
 }
 function familiaDe(c) {
   const ps = pessoasDe(c);
-  const livres = ps.filter(p => p.gratis), nota = !livres.length ? "" : ps.length === 1 ? "Não paga" : "Não paga: " + juntar(livres.map(p => p.nome));
+  const livres = ps.filter(p => p.gratis && (filtro !== "gratis" || bate(p, filtro))), nota = !livres.length ? "" : ps.length === 1 ? "Não paga" : "Não paga: " + juntar(livres.map(p => p.nome));
   if (ps.length < 2 || filtro === "gratis") return nota && el("small", { textContent: nota });
-  const alguns = filtro === "todos" ? ps : ps.filter(p => p.status === filtro);
+  const alguns = filtro === "todos" ? ps : ps.filter(p => bate(p, filtro));
   const texto = alguns.length === ps.length ? "com " + juntar(ps.slice(1).map(p => p.nome))
     : (filtro === "pendente" ? "Falta: " : "Só ") + juntar(alguns.map(p => p.nome));
   return el("small", { textContent: texto + (nota ? ". " + nota : "") });
 }
 $("busca").oninput = desenhar;
-$("gratis").onclick = () => { filtro = filtro === "gratis" ? "todos" : "gratis"; desenhar(); };
 $("todos").onclick = () => { filtro = "todos"; desenhar(); };
 
 /* ---------- Folha ---------- */
@@ -533,9 +535,9 @@ function telaPessoa(id) {
       : [botaoZap(c, c.enviadoEm ? "Mandar de novo" : "Enviar no WhatsApp", "verde", () => telaPessoa(id))]),
     um && el("h3", { textContent: "Falou com você? Marque aqui" }),
     ...ps.flatMap(p => [!um && el("h3", { className: "pessoa", textContent: p.nome }),
-      el("div", { className: "par" }, marcar(p, "sim", "Vai", "verde"), marcar(p, "nao", "Não vai", "rosa"))]),
+      el("div", { className: "par" }, marcar(p, "sim", "Vai", "verde"), marcar(p, "nao", "Não vai", "rosa")),
+      el("div", { className: "par" }, ...parPaga(c, p, () => { const y = $("folha").scrollTop; telaPessoa(id); $("folha").scrollTop = y; }))]),
     el("div", { className: "par", style: "margin-top:.7rem" }, opcaoFamilia(c, () => telaPessoa(id)), opcao("Nome e WhatsApp", () => telaNome(c, () => telaPessoa(id)))),
-    opcaoGratis(c, () => telaPessoa(id)),
     opcao("Tirar da lista", () => telaTirar(c), "perigo"));
 }
 
@@ -545,6 +547,13 @@ function trocarGratis(c, p, sim) {
   pedir("naoPaga", { id: c.id, quem: p.quem, valor: sim }).then(r => { if (!r) pedir("listar", {}, true); });
   desenhar();
 }
+// Os dois lados sempre à vista: um deles está sempre marcado.
+const parPaga = (c, p, voltar) => [["Pagante", false, "ciano"], ["Não pagante", true, "branco"]].map(([rotulo, sim, cor]) => {
+  const b = opcao(rotulo, () => { if (p.gratis !== sim) { trocarGratis(c, p, sim); voltar(); } }, cor);
+  b.setAttribute("aria-pressed", p.gratis === sim);
+  b.setAttribute("aria-label", `${p.nome}: ${rotulo}`);
+  return b;
+});
 function opcaoGratis(c, voltar) {
   const ps = pessoasDe(c), n = ps.filter(p => p.gratis).length;
   const b = ps.length === 1 ? opcao(n ? "✓ Não pagante" : "Marcar como não pagante", () => { const y = $("folha").scrollTop; trocarGratis(c, ps[0], !n); voltar(); $("folha").scrollTop = y; }, "amarelo")
