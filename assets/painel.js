@@ -90,6 +90,28 @@ const selo = c => {
   return vao === ps.length ? [`Vão os ${vao}`, "verde"] : [vao === 1 ? "Vai 1" : `Vão ${vao}`, "verde"];
 };
 
+// Combinado com o buffet: os 100 primeiros pagam, os 5 seguintes são cortesia e, depois disso, cada pessoa a mais custa 90 reais.
+// Quem está marcado como não pagante fica fora dessa conta.
+const PAGOS = 100, CORTESIAS = 5, EXTRA = 90;
+const reais = n => "R$\u00a0" + n.toLocaleString("pt-BR");
+const pessoas = n => n === 1 ? "1 pessoa" : `${n} pessoas`;
+function buffet(status) {
+  const ps = dados.flatMap(pessoasDe).filter(p => status ? p.status === status : p.status !== "nao");
+  const livres = ps.filter(p => p.gratis).length, total = ps.length - livres;
+  const cortesias = Math.min(CORTESIAS, Math.max(0, total - PAGOS));
+  return { livres, total, cortesias, pagos: Math.min(PAGOS, total), passou: Math.max(0, total - PAGOS - CORTESIAS) };
+}
+function telaCortesias() {
+  const frase = b => b.cortesias ? (b.cortesias === CORTESIAS ? `As ${CORTESIAS} cortesias foram usadas.${b.passou ? ` ${pessoas(b.passou)} a mais: ${reais(b.passou * EXTRA)}.` : ""}` : `${b.cortesias} de ${CORTESIAS} cortesias usadas.`)
+    : b.total === PAGOS ? "A próxima pessoa já é cortesia." : PAGOS - b.total === 1 ? "Falta 1 pagante para começar." : `Faltam ${PAGOS - b.total} pagantes para começar.`;
+  const linha = (rotulo, b) => [el("h3", { textContent: rotulo }), el("p", { textContent: frase(b) })];
+  folha("", el("h2", { textContent: "Cortesias" }),
+    el("p", { textContent: `Os ${PAGOS} primeiros pagam. Do ${PAGOS + 1} ao ${PAGOS + CORTESIAS} é cortesia. Depois disso, ${reais(EXTRA)} por pessoa.` }),
+    ...linha("Contando a lista toda", buffet()), ...linha("Contando só quem confirmou", buffet("sim")),
+    el("p", { textContent: "Quem você marcou como não pagante não gasta cortesia." }),
+    grande("Entendi", "ciano", () => $("folha").close()));
+}
+
 function desenhar() {
   $("placar").replaceChildren(...Object.entries(GRUPOS).map(([k, [rotulo, cor]]) => {
     const b = el("button", { type: "button", className: cor, onclick: () => { filtro = filtro === k ? "todos" : k; desenhar(); } },
@@ -98,14 +120,22 @@ function desenhar() {
     return b;
   }));
   // Conta para o buffet: todos da lista, menos quem avisou que não vai.
-  $("buffet").hidden = !dados.length;
-  $("buffet").replaceChildren(...[["paga", "Pagantes", "ciano"], ["gratis", "Não pagantes", "branco"]].map(([k, rotulo, cor]) => {
-    const certos = dados.flatMap(pessoasDe).filter(p => bate(p, k) && p.status === "sim").length;
-    const b = el("button", { type: "button", className: cor, onclick: () => { filtro = filtro === k ? "todos" : k; desenhar(); } },
-      el("strong", { textContent: contar(k) }), el("span", {}, rotulo, el("small", { textContent: certos === 1 ? "1 confirmou" : `${certos} confirmaram` })));
-    b.setAttribute("aria-pressed", filtro === k);
+  const b0 = buffet(), b1 = buffet("sim");
+  const quadro = (k, n, rotulo, nota, cor, onclick) => {
+    const b = el("button", { type: "button", className: cor, onclick: onclick || (() => { filtro = filtro === k ? "todos" : k; desenhar(); }) },
+      el("strong", { textContent: n }), el("span", {}, rotulo, el("small", { textContent: nota })));
+    if (!onclick) b.setAttribute("aria-pressed", filtro === k);
     return b;
-  }));
+  };
+  $("buffet").hidden = !dados.length;
+  $("buffet").replaceChildren(
+    quadro("paga", b0.pagos, "Pagantes", `${b1.pagos} confirmados`, "ciano"),
+    quadro("cortesia", b0.cortesias, "Cortesias", `de ${CORTESIAS}`, "laranja", telaCortesias),
+    quadro("gratis", b0.livres, "Não pagantes", `${b1.livres} confirmados`, "branco"));
+  $("passou").hidden = !b0.passou; $("passou").onclick = telaCortesias;
+  $("passou").replaceChildren(el("strong", { textContent: `${reais(b0.passou * EXTRA)} a mais` }),
+    el("span", { textContent: `${pessoas(b0.passou)} além das ${PAGOS + CORTESIAS}, ${reais(EXTRA)} cada` }),
+    el("small", { textContent: b1.passou ? `Só com quem confirmou: ${reais(b1.passou * EXTRA)}` : "Só com quem confirmou, ainda não passou" }));
   const lembrar = !quando() ? 0 : dados.filter(c => tem(c, "sim")).length;
   $("lembrar").hidden = !lembrar;
   $("lembrar").textContent = "Lembrar todo mundo";
@@ -120,7 +150,7 @@ function desenhar() {
   const q = $("busca").hidden ? "" : norm($("busca").value);
   const grupo = dados.filter(c => filtro === "todos" || tem(c, filtro));
   const itens = grupo.filter(c => pessoasDe(c).some(p => norm(p.nome).includes(q))).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
-  $("titulo").textContent = `${filtro === "todos" ? "Convidados" : filtro === "gratis" ? "Não pagantes" : filtro === "paga" ? "Pagantes" : GRUPOS[filtro][2]} (${contar(filtro === "todos" ? "" : filtro)})`;
+  $("titulo").textContent = `${filtro === "todos" ? "Convidados" : filtro === "gratis" ? "Não pagantes" : filtro === "paga" ? (b0.passou ? "Pagantes, cortesias e a mais" : b0.cortesias ? "Pagantes e cortesias" : "Pagantes") : GRUPOS[filtro][2]} (${contar(filtro === "todos" ? "" : filtro)})`;
   $("todos").hidden = filtro === "todos";
   $("lista").replaceChildren(...itens.map(c => {
     const [t, cor] = selo(c);
