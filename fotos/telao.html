@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telão do 15zão do Be</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="../assets/icone.png">
+<link rel="stylesheet" href="../assets/style.css?v=19">
+<style>
+html, body { height: 100%; overflow: hidden; background: #000; }
+body.parado { cursor: none; }
+.cena { position: absolute; inset: 0; opacity: 0; transition: opacity 1.1s; }
+.cena.viva { opacity: 1; }
+.cena .fundo { position: absolute; inset: -6vh; width: calc(100% + 12vh); height: calc(100% + 12vh); object-fit: cover; filter: blur(3.5vh) brightness(.32) saturate(1.3); }
+/* A faixa da direita é do letreiro e do QR: a foto nunca passa por baixo deles. */
+.cena figure { position: absolute; inset: 3.5vh 27vw 3.5vh 2vw; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.8vh; }
+.cena figure img { max-width: 100%; max-height: 82vh; min-height: 0; object-fit: contain; border-radius: 2.2vh; border: .55vh solid color-mix(in srgb, var(--c) 40%, #fff); box-shadow: 0 0 1vh var(--c), 0 0 4.5vh var(--c); }
+.cena figcaption { font: 400 6vh/1 Bangers, Impact, sans-serif; color: #fff; text-shadow: 0 0 .6vh var(--c), 0 0 2.4vh var(--c); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: .3em .4em; }
+.lado { position: absolute; z-index: 2; right: 2vw; top: 0; bottom: 0; width: 23vw; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5vh; transition: all 1s; text-align: center; }
+.lado img { width: 100%; height: auto; }
+.qr { display: grid; gap: 1.6vh; justify-items: center; }
+.qr b { font: 400 5.6vh/1 Bangers, Impact, sans-serif; color: #e6ffda; text-shadow: 0 0 .5vh var(--verde), 0 0 2vh var(--verde); }
+.qr div { width: min(17vw, 34vh); background: #fff; border-radius: 1.6vh; box-shadow: 0 0 3vh var(--verde); }
+.qr svg { display: block; width: 100%; height: auto; }
+body.vazio .lado { width: 96vw; flex-direction: row; gap: 6vw; }
+body.vazio .lado > img { width: 48vw; }
+body.vazio .qr div { width: min(26vw, 50vh); } body.vazio .qr b { font-size: 7.5vh; }
+#cheia { position: absolute; z-index: 5; right: 2vw; bottom: 2vh; }
+:fullscreen #cheia, body.parado #cheia { visibility: hidden; }
+.faixa-teste { position: absolute; inset: 0 0 auto; }
+#falta { position: absolute; inset: 0; z-index: 9; display: grid; place-content: center; text-align: center; background: #000; font-size: 1.4rem; padding: 2rem; }
+</style>
+</head>
+<body class="vazio">
+<div class="faixa-teste" id="teste" hidden>Modo teste: fotos de mentira</div>
+<div id="palco"></div>
+<aside class="lado">
+  <img src="letreiro.svg" alt="Bernardo, 15zão do Be" width="1060" height="666">
+  <div class="qr"><b>Manda tua foto!</b><div id="qr"></div></div>
+</aside>
+<button class="botao cheio ciano" id="cheia" type="button">Abrir em tela cheia</button>
+<p id="falta" hidden>Abra o telão com o link completo, com o código da festa depois do #.</p>
+
+<script src="qrcode.js?v=1"></script>
+<script src="config.js?v=1"></script>
+<script src="comum.js?v=1"></script>
+<script>
+const $ = id => document.getElementById(id), CORES = ["ciano", "verde", "rosa", "amarelo"], TEMPO = 7500;
+let lista = [], pausado = false, vistas = new Set(), pos = 0, cor = 0, trocando = false;
+$("falta").hidden = Festa.temCodigo;
+
+const q = qrcode(0, "M"); q.addData(new URL("./", location.href.split("#")[0]).href + (Festa.codigo ? "#" + Festa.codigo : "")); q.make();
+$("qr").innerHTML = q.createSvgTag({ cellSize: 4, margin: 16, scalable: true });
+
+// Se a internet cair, segue com a última lista e as fotos já guardadas.
+try { lista = JSON.parse(Festa.guarda.ler("telao")) || []; } catch (_) {}
+async function atualizar() {
+  const r = await Festa.chamar("telao", {}, 20000);
+  if (!r.ok) return;
+  pausado = r.pausado; lista = r.itens;
+  if (!Festa.teste) Festa.guarda.por("telao", JSON.stringify(lista));
+  const viva = document.querySelector(".cena.viva"); // escondida ou pausada: sai da tela já, sem esperar a vez
+  if (viva && (pausado || !lista.some(o => o.id === viva.dataset.id))) trocar();
+  else if (!viva && lista.length && !pausado) trocar();
+}
+// Foto nova fura a fila; depois volta ao rodízio.
+function proxima() {
+  const nova = lista.find(o => !vistas.has(o.id)); if (nova) return nova;
+  return lista[pos++ % lista.length];
+}
+function limpar() { document.querySelectorAll(".cena").forEach(c => { c.classList.remove("viva"); setTimeout(() => c.remove(), 1200); }); }
+async function trocar() {
+  if (trocando) return; trocando = true;
+  try {
+    if (pausado || !lista.length) { limpar(); document.body.classList.add("vazio"); return; }
+    for (let t = 0; t < Math.min(lista.length, 6); t++) {
+      const o = proxima(); vistas.add(o.id);
+      const u = await Festa.foto(o.id); if (!u) continue;
+      const cena = Festa.el("section", "cena " + CORES[cor++ % 4]), fundo = new Image(), img = new Image(), fig = Festa.el("figure");
+      cena.dataset.id = o.id; fundo.className = "fundo"; fundo.alt = ""; fundo.src = img.src = u; img.alt = "";
+      try { await img.decode(); } catch (_) { continue; }
+      if (pausado || !lista.some(x => x.id === o.id)) continue; // foi tirada enquanto carregava
+      fig.append(img, Festa.el("figcaption", "", "Foto de " + o.nome)); cena.append(fundo, fig);
+      limpar(); $("palco").append(cena); cena.offsetWidth; cena.classList.add("viva"); document.body.classList.remove("vazio");
+      return;
+    }
+  } finally { trocando = false; }
+}
+if (Festa.temCodigo) { atualizar(); setInterval(atualizar, 12000); setInterval(trocar, TEMPO); }
+
+let trava; const acordado = async () => { try { trava = await navigator.wakeLock.request("screen"); } catch (_) {} };
+acordado(); document.addEventListener("visibilitychange", () => { if (!document.hidden) acordado(); });
+$("cheia").onclick = () => { document.documentElement.requestFullscreen().catch(() => {}); acordado(); };
+let quieto; const mexeu = () => { document.body.classList.remove("parado"); clearTimeout(quieto); quieto = setTimeout(() => document.body.classList.add("parado"), 4000); };
+addEventListener("mousemove", mexeu); mexeu();
+</script>
+</body>
+</html>

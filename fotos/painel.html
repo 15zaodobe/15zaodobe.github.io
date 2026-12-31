@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fotos do 15zão do Be</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-title" content="Fotos do Be">
+<link rel="icon" href="../assets/icone.png">
+<link rel="apple-touch-icon" href="../assets/icone.png">
+<link rel="stylesheet" href="../assets/style.css?v=19">
+<link rel="stylesheet" href="fotos.css?v=1">
+</head>
+<body>
+<div class="faixa-teste" id="teste" hidden>Modo teste. A senha aqui é “teste”.</div>
+<main class="pagina" id="entrada">
+  <img class="logo" src="letreiro.svg" alt="15zão do Be" width="1060" height="666">
+  <form class="tubo ciano cartao" id="login">
+    <h1>Painel das fotos</h1>
+    <label>Senha <input class="campo" id="senha" type="password" autocomplete="current-password" autocapitalize="none" required></label>
+    <p class="erro" id="erro" role="alert" hidden></p>
+    <button class="botao cheio ciano gigante" type="submit">Entrar</button>
+  </form>
+</main>
+<main class="pagina larga" id="painel" hidden>
+  <div class="chaves">
+    <button class="botao" id="pausar" type="button"></button>
+    <button class="botao" id="envios" type="button"></button>
+  </div>
+  <div class="filtros" id="filtros" role="group" aria-label="O que mostrar"></div>
+  <p id="vazio" style="text-align:center" hidden></p>
+  <div class="grade" id="grade"></div>
+</main>
+<dialog class="ver-foto" id="ver"><div>
+  <button class="fechar" id="fechar" type="button">Fechar</button>
+  <figure id="quadro"></figure>
+  <p class="legenda" id="legenda"></p>
+  <div class="acoes" id="acoes"></div>
+</div></dialog>
+
+<script src="config.js?v=1"></script>
+<script src="comum.js?v=1"></script>
+<script>
+const $ = id => document.getElementById(id);
+const FILTROS = { todas: ["No álbum", o => o.status === "ok"], denunciadas: ["Denunciadas", o => o.status === "denunciada"], telao: ["No telão", o => o.telao && o.status === "ok"], favoritas: ["Favoritas", o => o.favorita && o.status === "ok"], ocultas: ["Tiradas", o => o.status === "oculta"] };
+let token = Festa.guarda.ler("token") || "", itens = [], filtro = "todas", pausado = false, envios = true, atual = null, mexendo = 0;
+const pecas = new Map();
+
+async function pedir(acao, d = {}) {
+  const r = await Festa.chamar(acao, { ...d, token });
+  if (r.erro === "sessao") { token = ""; Festa.guarda.por("token", ""); $("painel").hidden = true; $("entrada").hidden = false; if ($("ver").open) $("ver").close(); }
+  return r;
+}
+$("login").onsubmit = async e => {
+  e.preventDefault(); const b = e.submitter || $("login").querySelector("button"); b.disabled = true; $("erro").hidden = true;
+  const r = await Festa.chamar("entrar", { senha: $("senha").value }); b.disabled = false;
+  if (!r.ok) { $("erro").textContent = r.erro === "senha" ? "Senha errada." : "A internet falhou. Tenta de novo."; $("erro").hidden = false; return; }
+  token = r.token; Festa.guarda.por("token", token); $("senha").value = ""; atualizar();
+};
+async function atualizar() {
+  if (!token || document.hidden || mexendo) return;
+  const r = await pedir("painel"); if (!r.ok || mexendo) return;
+  itens = r.itens; pausado = r.pausado; envios = r.envios; $("entrada").hidden = true; $("painel").hidden = false; pintar();
+}
+function pintar() {
+  $("pausar").className = "botao " + (pausado ? "cheio verde" : "cheio rosa"); $("pausar").textContent = pausado ? "Voltar as fotos no telão" : "Parar o telão agora";
+  $("envios").className = "botao vazado amarelo"; $("envios").textContent = envios ? "Fechar o envio de fotos" : "Abrir o envio de fotos";
+  $("filtros").replaceChildren(...Object.entries(FILTROS).map(([k, [t, f]]) => { const b = Festa.el("button", "", t + " " + itens.filter(f).length); b.type = "button"; b.setAttribute("aria-pressed", k === filtro); b.onclick = () => { filtro = k; pintar(); }; return b; }));
+  const l = itens.filter(FILTROS[filtro][1]);
+  $("vazio").hidden = !!l.length; $("vazio").textContent = "Nada por aqui.";
+  $("grade").replaceChildren(...l.map(o => {
+    let b = pecas.get(o.id);
+    if (!b) { b = Festa.el("button"); b.type = "button"; if (o.foto) b.append(Festa.imagem(o, token)); else b.append(Festa.el("q", "", o.recado)); b.append(Festa.el("span", "", o.nome)); b.onclick = () => abrir(o.id); pecas.set(o.id, b); }
+    b.className = "peca " + (o.telao ? "verde" : "ciano") + (o.foto ? "" : " so-texto") + (o.status === "ok" ? "" : " fora");
+    b.querySelectorAll("em").forEach(x => x.remove());
+    const selo = [o.telao && "Telão", o.favorita && "★"].filter(Boolean).join(" "); if (selo) b.append(Festa.el("em", "", selo));
+    return b;
+  }));
+}
+async function abrir(id) {
+  const o = itens.find(x => x.id === id); atual = id;
+  $("legenda").replaceChildren(Festa.el("strong", "", o.nome), o.recado); $("quadro").replaceChildren(); botoes(o);
+  if (!$("ver").open) $("ver").showModal();
+  if (!o.foto) return;
+  const img = new Image(); img.alt = "Foto de " + o.nome; const p = pecas.get(id).querySelector("img"); if (p && p.src) img.src = p.src; $("quadro").append(img);
+  const u = await Festa.foto(id, token); if (u && atual === id) img.src = u;
+}
+function botoes(o) {
+  const bt = (texto, classe, campo, valor) => {
+    const b = Festa.el("button", "botao " + classe, texto); b.type = "button";
+    b.onclick = async () => {
+      mexendo++; $("acoes").querySelectorAll("button").forEach(x => x.disabled = true);
+      const r = await pedir("mudar", { id: o.id, campo, valor }); mexendo--;
+      if (!r.ok) { botoes(o); $("legenda").textContent = "Não foi. Tenta de novo."; return; }
+      if (campo === "mostrar") { o.status = valor ? "ok" : "oculta"; $("ver").close(); } else { o[campo] = valor; botoes(o); }
+      pintar();
+    }; return b;
+  };
+  const l = [];
+  if (o.status === "ok") {
+    if (o.foto) l.push(bt(o.telao ? "Tirar do telão" : "Mandar pro telão", o.telao ? "vazado verde" : "cheio verde", "telao", !o.telao));
+    l.push(bt(o.favorita ? "★ Favorita" : "☆ Favoritar", (o.favorita ? "cheio" : "vazado") + " amarelo", "favorita", !o.favorita), bt("Tirar do álbum", "vazado rosa", "mostrar", false));
+  } else {
+    l.push(bt("Pôr no álbum", "cheio verde", "mostrar", true));
+    if (o.status === "denunciada") l.push(bt("Tirar de vez", "vazado rosa", "mostrar", false));
+  }
+  $("acoes").replaceChildren(...l);
+}
+const chave = (botao, qual, valor) => $(botao).onclick = async () => {
+  mexendo++; $(botao).disabled = true; const r = await pedir("chave", { qual, valor: valor() }); $(botao).disabled = false; mexendo--;
+  if (r.ok) { if (qual === "pausado") pausado = !pausado; else envios = !envios; pintar(); } else $(botao).textContent = "Não foi. Toca de novo.";
+};
+chave("pausar", "pausado", () => !pausado); chave("envios", "envios", () => !envios);
+$("fechar").onclick = () => $("ver").close(); $("ver").onclose = () => { atual = null; };
+document.addEventListener("visibilitychange", atualizar); setInterval(atualizar, 20000); atualizar();
+</script>
+</body>
+</html>

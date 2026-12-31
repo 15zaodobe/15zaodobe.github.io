@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Álbum do 15zão do Be</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="../assets/icone.png">
+<link rel="stylesheet" href="../assets/style.css?v=19">
+<link rel="stylesheet" href="fotos.css?v=1">
+</head>
+<body>
+<div class="faixa-teste" id="teste" hidden>Modo teste: fotos de mentira</div>
+<main class="pagina larga">
+  <h1><img class="logo menor" src="letreiro.svg" alt="Álbum do 15zão do Be" width="1060" height="666"></h1>
+  <div class="filtros" id="filtros" role="group" aria-label="O que mostrar"></div>
+  <p id="vazio" style="text-align:center">Abrindo o álbum…</p>
+  <div class="mosaico" id="mosaico"></div>
+  <a class="botao cheio verde fixo" href="./" data-festa>Mandar foto</a>
+</main>
+<dialog class="ver-foto" id="ver"><div>
+  <button class="fechar" id="fechar" type="button">Fechar</button>
+  <figure id="quadro"></figure>
+  <p class="legenda" id="legenda"></p>
+  <div class="acoes" id="acoes"></div>
+</div></dialog>
+
+<script src="config.js?v=1"></script>
+<script src="comum.js?v=1"></script>
+<script>
+const $ = id => document.getElementById(id), CORES = ["ciano", "verde", "rosa", "amarelo"];
+const FILTROS = { tudo: ["Tudo", () => true], fotos: ["Fotos", o => o.foto], recados: ["Recados", o => o.recado], favoritas: ["Favoritas", o => o.favorita] };
+let itens = [], filtro = "tudo", assinatura = "", atual = null, colunas = 0;
+const pecas = new Map();
+
+function peca(o, i) {
+  if (pecas.has(o.id)) return pecas.get(o.id);
+  const b = Festa.el("button", "peca " + CORES[i % 4] + (o.foto ? "" : " so-texto")); b.type = "button";
+  if (o.foto) b.append(Festa.imagem(o));
+  if (o.recado) b.append(Festa.el("q", "", o.recado));
+  b.append(Festa.el("span", "", o.nome)); b.onclick = () => abrir(o.id); pecas.set(o.id, b); return b;
+}
+const quantas = () => Math.max(2, Math.min(5, Math.floor($("mosaico").clientWidth / 210)));
+function pintar() {
+  const tem = Object.keys(FILTROS).filter(f => itens.some(FILTROS[f][1]));
+  if (!tem.includes(filtro)) filtro = "tudo";
+  $("filtros").hidden = tem.length < 3;
+  $("filtros").replaceChildren(...tem.map(f => { const b = Festa.el("button", "", FILTROS[f][0]); b.type = "button"; b.setAttribute("aria-pressed", f === filtro); b.onclick = () => { filtro = f; pintar(); }; return b; }));
+  const l = itens.filter(FILTROS[filtro][1]); colunas = quantas();
+  const cs = Array.from({ length: colunas }, () => Festa.el("div", "coluna"));
+  l.forEach((o, i) => cs[i % colunas].append(peca(o, itens.length - itens.indexOf(o))));
+  $("mosaico").style.gridTemplateColumns = "repeat(" + colunas + ", minmax(0, 1fr))"; $("mosaico").replaceChildren(...cs);
+  $("vazio").hidden = !!l.length; if (!l.length) $("vazio").textContent = "Ainda não tem foto. Manda a primeira!";
+}
+async function atualizar() {
+  if (document.hidden) return;
+  const r = await Festa.chamar("album");
+  if (!r.ok) { if (!itens.length) $("vazio").textContent = r.erro === "codigo" ? "Abre o álbum pelo QR da festa." : "A internet falhou. Vou tentar de novo sozinho."; return; }
+  const a = r.itens.map(o => o.id + (o.favorita ? "*" : "")).join(); if (a === assinatura && itens.length) return;
+  assinatura = a; itens = r.itens; pintar();
+}
+
+async function abrir(id) {
+  const o = itens.find(x => x.id === id); if (!o) return;
+  atual = id; $("quadro").replaceChildren(); $("legenda").replaceChildren(Festa.el("strong", "", o.nome), o.recado);
+  $("acoes").hidden = false;
+  const l = itens.filter(FILTROS[filtro][1]), n = l.indexOf(o), bs = [];
+  const bt = (t, c, f) => { const b = Festa.el("button", "botao vazado " + c, t); b.type = "button"; b.onclick = f; bs.push(b); return b; };
+  if (l[n - 1]) bt("Anterior", "ciano", () => abrir(l[n - 1].id));
+  const tirar = bt(o.minha ? "Tirar do álbum" : "Denunciar", "rosa", () => confirmar(o));
+  if (l[n + 1]) bt("Próxima", "ciano", () => abrir(l[n + 1].id));
+  $("acoes").replaceChildren(...bs);
+  if (!$("ver").open) $("ver").showModal();
+  if (!o.foto) return;
+  const img = new Image(); img.alt = "Foto de " + o.nome;
+  const peq = pecas.get(id) && pecas.get(id).querySelector("img"); if (peq && peq.src) img.src = peq.src;
+  $("quadro").append(img);
+  const u = await Festa.foto(id); if (atual === id && u) img.src = u;
+}
+function confirmar(o) {
+  $("legenda").replaceChildren(Festa.el("strong", "", o.minha ? "Tirar do álbum?" : "Denunciar esta " + (o.foto ? "foto?" : "mensagem?")), "Ela some pra todo mundo agora.");
+  const sim = Festa.el("button", "botao cheio rosa", o.minha ? "Tirar" : "Denunciar"), nao = Festa.el("button", "botao vazado ciano", "Voltar");
+  sim.type = nao.type = "button"; nao.onclick = () => abrir(o.id);
+  sim.onclick = async () => {
+    sim.disabled = true; const r = await Festa.chamar("esconder", { id: o.id });
+    if (r.ok) { itens = itens.filter(x => x !== o); assinatura = ""; pintar(); return $("ver").close(); }
+    $("legenda").textContent = r.erro === "liberada" ? "A família já conferiu essa e deixou no álbum." : r.erro === "limite" ? "Você já denunciou bastante. Fala com a família do Be." : "Não foi. Tenta de novo."; sim.disabled = false;
+  };
+  $("acoes").replaceChildren(nao, sim);
+}
+$("fechar").onclick = () => $("ver").close();
+$("ver").onclose = () => { atual = null; };
+addEventListener("resize", () => { if (itens.length && quantas() !== colunas) pintar(); });
+document.addEventListener("visibilitychange", atualizar);
+if (Festa.temCodigo) { atualizar(); setInterval(atualizar, 40000); } else $("vazio").textContent = "Abre o álbum pelo QR da festa.";
+</script>
+</body>
+</html>

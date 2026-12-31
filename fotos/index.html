@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Manda tua foto pro Be</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="../assets/icone.png">
+<link rel="stylesheet" href="../assets/style.css?v=19">
+<link rel="stylesheet" href="fotos.css?v=1">
+</head>
+<body class="aberto">
+<div class="faixa-teste" id="teste" hidden>Modo teste: as fotos ficam só neste aparelho</div>
+<canvas id="arte" aria-hidden="true"></canvas>
+
+<main class="pagina">
+  <div class="protegido" id="protegido"><img class="logo" src="letreiro.svg" alt="Bernardo, 15zão do Be" width="1060" height="666"></div>
+
+  <section class="tubo verde cartao" id="inicio">
+    <h1>Tirou foto? Manda pro Be!</h1>
+    <input class="so-leitor" id="arquivos" type="file" accept="image/*" multiple>
+    <label class="botao cheio verde gigante" for="arquivos">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5A1.5 1.5 0 0 1 4.5 7H7l1.6-2.5h6.8L17 7h2.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/><circle cx="12" cy="13" r="3.8"/></svg>
+      Manda tua foto</label>
+    <button class="texto" id="so-recado" type="button">Só quero deixar um recado</button>
+  </section>
+
+  <form class="tubo verde cartao" id="form" hidden>
+    <h2 id="titulo"></h2>
+    <ul class="escolhidas" id="escolhidas"></ul>
+    <label>Teu nome <input class="campo" id="nome" maxlength="40" autocomplete="name" autocapitalize="words" required></label>
+    <label><span>Recado pro Be <small id="opcional">(se quiser)</small></span><textarea class="campo" id="recado" maxlength="200"></textarea></label>
+    <p class="erro" id="erro" role="alert" hidden></p>
+    <button class="botao cheio verde gigante" type="submit" id="mandar">Mandar</button>
+    <button class="texto" id="cancelar" type="button">Voltar</button>
+    <p class="fraco">Todo mundo que tem o QR da festa vê o álbum.</p>
+  </form>
+
+  <section class="tubo ciano cartao" id="enviando" aria-live="polite" hidden>
+    <h2 id="andamento"></h2>
+    <div class="barra-envio"><i id="barra"></i></div>
+    <p>Deixa esta tela aberta até terminar.</p>
+  </section>
+
+  <section class="tubo ciano cartao" id="fim" tabindex="-1" hidden>
+    <h2 id="fim-titulo"></h2>
+    <p id="fim-texto" hidden></p>
+    <button class="botao cheio amarelo largo" id="repetir" type="button" hidden>Tentar de novo</button>
+    <label class="botao cheio verde gigante" for="arquivos">Mandar mais fotos</label>
+  </section>
+
+  <section class="tubo rosa cartao" id="recusa" hidden><h2 id="recusa-titulo"></h2><p id="recusa-texto"></p></section>
+  <a class="botao vazado ciano" id="ver-album" href="album.html" data-festa>Ver o álbum</a>
+</main>
+
+<script src="config.js?v=1"></script>
+<script src="comum.js?v=1"></script>
+<script src="../assets/arte.js?v=19"></script>
+<script>
+const $ = id => document.getElementById(id), telas = ["inicio", "form", "enviando", "fim", "recusa"];
+const mostrar = t => { telas.forEach(x => $(x).hidden = x !== t); $("ver-album").hidden = t === "enviando" || (t === "recusa" && !Festa.temCodigo); scrollTo(0, 0); };
+let fotos = [], mandando = false;
+const MAX = 20;
+$("nome").value = Festa.guarda.ler("nome") || "";
+
+function recusar(titulo, texto) { $("recusa-titulo").textContent = titulo; $("recusa-texto").textContent = texto; mostrar("recusa"); }
+if (!Festa.temCodigo) recusar("Falta o código da festa", "Aponta a câmera pro QR da mesa e abre de novo.");
+else Festa.chamar("estado").then(r => {
+  if (r.erro === "codigo") recusar("Esse link não vale", "Aponta a câmera pro QR da mesa e abre de novo.");
+  else if (r.ok && !r.aberto) recusar("Os envios já fecharam", "Mas o álbum continua aqui pra você ver.");
+});
+
+/* ---------- Preparar a foto no próprio celular ----------
+   Diminui para 2560 px e refaz o arquivo, o que também apaga a localização GPS da foto. */
+function abrir(arquivo) {
+  return new Promise((ok, nao) => { const u = URL.createObjectURL(arquivo), i = new Image(); i.onload = () => ok([i, u]); i.onerror = () => { URL.revokeObjectURL(u); nao(); }; i.src = u; });
+}
+function reduzir(img, lado, q) {
+  const k = Math.min(1, lado / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+  const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+  const b = c.toDataURL("image/jpeg", q).split(",")[1]; c.width = c.height = 0; return b;
+}
+async function preparar(arquivo) {
+  const [img, u] = await abrir(arquivo);
+  try {
+    let mini = reduzir(img, 480, .7); if (mini.length > 90000) mini = reduzir(img, 480, .4);
+    return { foto: reduzir(img, 2560, .86), mini };
+  } finally { URL.revokeObjectURL(u); }
+}
+
+/* ---------- Escolher ---------- */
+$("arquivos").onchange = e => {
+  const novas = [...e.target.files]; e.target.value = "";
+  if (!novas.length) return;
+  const cabem = MAX - fotos.length;
+  novas.slice(0, cabem).forEach(arquivo => fotos.push({ arquivo, envio: Festa.novoId(), url: URL.createObjectURL(arquivo) }));
+  abrirForm(novas.length > cabem ? "Dá pra mandar " + MAX + " de cada vez. Depois você manda o resto." : "");
+};
+$("so-recado").onclick = () => { fotos = []; abrirForm(); $("recado").focus(); };
+$("cancelar").onclick = () => { limpar(); mostrar("inicio"); };
+function limpar() { fotos.forEach(f => URL.revokeObjectURL(f.url)); fotos = []; }
+function avisar(t) { $("erro").textContent = t || ""; $("erro").hidden = !t; }
+function abrirForm(aviso) {
+  const n = fotos.length;
+  $("titulo").textContent = n ? (n > 1 ? n + " fotos escolhidas" : "1 foto escolhida") : "Deixa teu recado";
+  $("opcional").hidden = !n; $("mandar").textContent = n > 1 ? "Mandar as " + n : "Mandar";
+  $("escolhidas").hidden = !n;
+  $("escolhidas").replaceChildren(...fotos.map((f, i) => {
+    const li = Festa.el("li"), img = new Image(), x = Festa.el("button"); img.src = f.url; img.alt = "Foto " + (i + 1);
+    x.type = "button"; x.setAttribute("aria-label", "Tirar a foto " + (i + 1)); x.onclick = () => { URL.revokeObjectURL(f.url); fotos.splice(i, 1); fotos.length ? abrirForm() : mostrar("inicio"); };
+    li.append(img, x); return li;
+  }));
+  avisar(aviso); mostrar("form");
+}
+
+/* ---------- Mandar: uma de cada vez, e insiste se a internet falhar ---------- */
+const PARAR = { fechado: "Os envios já fecharam.", limite: "Você já chegou no limite de fotos. Valeu demais!", codigo: "Esse link não vale. Abre de novo pelo QR da mesa." };
+async function insistir(dados) {
+  let r;
+  for (let t = 0; t < 4; t++) {
+    if (t) await new Promise(ok => setTimeout(ok, 1500 * 2 ** t + Math.random() * 2000));
+    r = await Festa.chamar("enviar", dados, 90000);
+    if (r.ok || !["rede", "servidor"].includes(r.erro)) break;
+  }
+  return r;
+}
+async function mandar() {
+  const nome = $("nome").value.trim(), recado = $("recado").value.trim();
+  Festa.guarda.por("nome", nome);
+  mandando = true; mostrar("enviando");
+  let trava = null; try { trava = await navigator.wakeLock.request("screen"); } catch (_) {}
+  const total = fotos.length || 1, sobrou = []; let foi = 0, ruins = 0, parou = "";
+  const passo = n => { $("andamento").textContent = fotos.length ? "Mandando " + Math.min(n + 1, total) + " de " + total : "Mandando teu recado"; $("barra").style.width = (n + .3) / total * 100 + "%"; };
+  if (!fotos.length) {
+    passo(0);
+    recadoEnvio = recadoEnvio || Festa.novoId();
+    const r = await insistir({ nome, recado, envio: recadoEnvio });
+    if (r.ok) { foi = 1; recadoEnvio = ""; } else parou = PARAR[r.erro] || "rede";
+  } else for (let i = 0; i < fotos.length; i++) {
+    const f = fotos[i]; passo(i);
+    if (parou) { sobrou.push(f); continue; }
+    let p; try { p = await preparar(f.arquivo); } catch (_) { ruins++; URL.revokeObjectURL(f.url); continue; }
+    // O recado vai junto da primeira foto, para não aparecer repetido no álbum.
+    const r = await insistir({ nome, recado: f.recado != null ? f.recado : (foi || sobrou.length ? "" : (f.recado = recado)), envio: f.envio, ...p });
+    if (r.ok) { foi++; URL.revokeObjectURL(f.url); } else if (r.erro === "foto") { ruins++; URL.revokeObjectURL(f.url); } else { sobrou.push(f); if (PARAR[r.erro]) parou = PARAR[r.erro]; }
+  }
+  if (trava) trava.release().catch(() => {});
+  mandando = false;
+  const eraRecado = !fotos.length; fotos = sobrou;
+  const falhouRecado = eraRecado && !foi, falta = sobrou.length || falhouRecado, definitivo = parou && parou !== "rede";
+  if (foi && !falhouRecado) $("recado").value = "";
+  $("fim-titulo").textContent = falta ? (definitivo ? parou : "A internet falhou") : !foi ? "Essa foto não abriu" : eraRecado ? "Recado entregue!" : foi > 1 ? "Valeu! " + foi + " fotos no álbum" : "Valeu! Tua foto tá no álbum";
+  const extra = falta && !definitivo ? (eraRecado ? "Teu recado ainda não foi." : "Faltou mandar " + sobrou.length + ". Nada se perdeu.") : ruins ? ruins + (ruins > 1 ? " arquivos não abriram" : " arquivo não abriu") + ". Tenta tirar um print e mandar." : "";
+  $("fim-texto").textContent = extra; $("fim-texto").hidden = !extra;
+  $("repetir").hidden = !(falta && !definitivo); if (definitivo) limpar();
+  mostrar("fim"); $("fim").focus({ preventScroll: true });
+}
+let recadoEnvio = "";
+$("repetir").onclick = mandar;
+$("form").onsubmit = e => {
+  e.preventDefault();
+  if (!$("nome").value.trim()) { avisar("Escreve teu nome pro Be saber quem mandou."); return $("nome").focus(); }
+  if (!fotos.length && !$("recado").value.trim()) { avisar("Escreve o recado primeiro."); return $("recado").focus(); }
+  mandar();
+};
+addEventListener("beforeunload", e => { if (mandando) e.preventDefault(); });
+</script>
+</body>
+</html>
